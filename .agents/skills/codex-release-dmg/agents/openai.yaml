@@ -1,4 +1,4 @@
 interface:
-  display_name: "Codex++ 本地补丁升级打包"
-  short_description: "查询线上 Release，确认版本后迁移本地补丁、测试并生成可安装 DMG"
-  default_prompt: "使用 $codex-release-dmg 查询 Codex++ 线上 Release，让我确认目标版本后迁移本地补丁、测试并打包 DMG，全程不推送远程。"
+  display_name: "Codex++ 定制分支升级打包"
+  short_description: "确认线上 Release 后保留常用分支全部定制，合并测试并生成 DMG"
+  default_prompt: "使用 $codex-release-dmg 查询线上 Release，让我确认版本后把上游合入 codex/local-customizations，保留全部本地定制、测试并交付 DMG，全程不推送远程。"

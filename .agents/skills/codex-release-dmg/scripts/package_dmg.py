@@ -37,6 +37,8 @@ def parse_args():
     parser.add_argument("--version", required=True)
     parser.add_argument("--upstream-tag", required=True)
     parser.add_argument("--upstream-sha", required=True)
+    parser.add_argument("--customizations-branch", required=True)
+    parser.add_argument("--customizations-sha", required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--dry-run", action="store_true", help="检查输入并输出计划，不写文件")
     return parser.parse_args()
@@ -52,6 +54,8 @@ def main():
         raise ValueError("版本号不合法")
     if not re.fullmatch(r"[0-9a-fA-F]{40}", args.upstream_sha):
         raise ValueError("上游 SHA 必须为完整的 40 位提交 SHA")
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", args.customizations_sha):
+        raise ValueError("定制源 SHA 必须为完整的 40 位提交 SHA")
     if not args.upstream_tag or any(ord(c) < 32 for c in args.upstream_tag):
         raise ValueError("上游标签不合法")
     if not (repo / "Cargo.toml").is_file() or not binary.is_file():
@@ -80,6 +84,12 @@ def main():
         raise ValueError("标签、源码和打包版本不一致")
     # 不要求工作树 HEAD 等于上游：它应包含本地补丁，但必须基于确认的版本。
     run(["git", "-C", repo, "merge-base", "--is-ancestor", upstream, head])
+    custom_sha = run(["git", "-C", repo, "rev-parse", args.customizations_sha + "^{commit}"]).decode().strip()
+    branch_sha = run(["git", "-C", repo, "rev-parse", "refs/heads/" + args.customizations_branch]).decode().strip()
+    if branch_sha != custom_sha:
+        raise ValueError("常用定制分支已变化，需重新核对确认的源版本")
+    # 集成结果必须保留全部旧定制历史，而不是只 cherry-pick 一项已知功能。
+    run(["git", "-C", repo, "merge-base", "--is-ancestor", custom_sha, head])
     architectures = run(["lipo", "-archs", binary]).decode().strip().split()
     if set(architectures) == {"arm64", "x86_64"}:
         arch = "universal"
@@ -95,6 +105,7 @@ def main():
         raise FileNotFoundError("缺少仓库图标")
     plan = {"version": args.version, "upstreamTag": args.upstream_tag,
             "upstreamSha": upstream, "localHead": head, "architecture": arch,
+            "customizationsBranch": args.customizations_branch, "customizationsSourceSha": custom_sha,
             "binary": str(binary), "output": str(output), "signing": "ad-hoc"}
     if args.dry_run:
         print(json.dumps(plan, ensure_ascii=False, indent=2))
@@ -123,7 +134,8 @@ def main():
                 "CFBundleInfoDictionaryVersion": "6.0", "CFBundleIconFile": "codex-plus-plus.icns",
                 "LSMinimumSystemVersion": "12.0", "NSHighResolutionCapable": True,
                 "LSUIElement": False, "CodexPlusUnifiedApp": True,
-                "CodexPlusLocalPatch": "bridge-repair-controls",
+                "CodexPlusLocalPatch": "local-customizations",
+                "CodexPlusCustomizationHead": head,
                 "CFBundleURLTypes": [{"CFBundleURLName": "Codex++ Links",
                                       "CFBundleURLSchemes": ["codexplusplus", "dreamskin"]}]}
     with (contents / "Info.plist").open("wb") as stream:
@@ -133,14 +145,14 @@ def main():
     (stage / "安装说明.txt").write_text(
         "Codex++ " + args.version + " 本地修订版\n\n"
         "退出 Codex++ 管理器，将 Codex++.app 拖入 Applications 替换，然后从 Applications 打开。\n"
-        "管理器 → Codex → 内置拓展：可关闭「断线后自动修复」，需要时点击「手动恢复连接」。\n"
-        "开关默认开启以兼容原行为；安装包不包含个人配置。\n"
+        "这是常用本地定制分支构建，具体功能和使用入口以本次交付清单为准。\n"
+        "安装包不包含个人配置，安装本身不改变各功能开关。\n"
         "本地签名，未经 Apple 公证，不是官方发布包。后续官方更新可能覆盖补丁。\n"
         "本包不会自动安装、启动或更改个人配置，也不保证消除所有卡顿。\n", encoding="utf-8")
     run(["codesign", "--force", "--deep", "--sign", "-", app])
     run(["codesign", "--verify", "--deep", "--strict", app])
     run(["plutil", "-lint", contents / "Info.plist"])
-    name = "CodexPlusPlus-" + args.version + "-local-bridge-repair-macos-" + arch + ".dmg"
+    name = "CodexPlusPlus-" + args.version + "-local-customizations-macos-" + arch + ".dmg"
     dmg = output / name
     stage_bytes = sum(p.stat().st_size for p in stage.rglob("*") if p.is_file() and not p.is_symlink())
     capacity_mb = max(512, math.ceil(stage_bytes / (1024 * 1024) * 1.5) + 128)

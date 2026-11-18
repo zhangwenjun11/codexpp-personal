@@ -1,5 +1,7 @@
 # 本地桥接修复补丁维护
 
+> 本文保留第一项桥接定制的历史记录。常用分支已统一为 `codex/local-customizations`，后续升级以 [通用维护说明](local-customizations.md) 和仓库 skill 为准；下文旧的单需求 cherry-pick 示例不再是默认流程。
+
 此补丁仅保存在本机；未推送、未创建远程分支或 PR。本次整理未执行 fetch/pull 等联网操作。
 
 ## 已保存的内容
