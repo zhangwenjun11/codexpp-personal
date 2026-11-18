@@ -14,20 +14,19 @@
 
 ## 以后跟进远端新版
 
-以下是以后更新时执行的步骤，不是本次已经执行的动作。`origin` 当前指向 `https://github.com/BigPizzaV3/CodexPlusPlus.git`。
+优先使用仓库技能 [codex-release-dmg](../.agents/skills/codex-release-dmg/SKILL.md)：先查询线上 Release，让用户确认，再迁移本地补丁、测试和打包。**基线使用确认的 Release 标签，不跟随 origin/main。**
 
-先确认补丁工作目录没有未提交的源代码变更，再获取新版：
+以下仅为手工操作示意，不是已经执行的升级。`origin` 当前指向 `https://github.com/BigPizzaV3/CodexPlusPlus.git`。`vX.Y.Z` 应替换成用户确认的标签；先核验标签 SHA 与补丁源 SHA，再在隔离工作树操作：
 
 ```sh
-git switch codex/local-bridge-repair
 git status --short
-git fetch origin
-git rebase origin/main
+git fetch origin tag vX.Y.Z
+git worktree add -b codex/bridge-repair-vX.Y.Z <新工作树路径> vX.Y.Z
 ```
 
-发生冲突时，逐文件保留上游的新实现并移植本地功能，确认后只暂存已处理的文件，再执行 `git rebase --continue`。无法安全处理时用 `git rebase --abort` 返回更新前状态。不要用整文件覆盖或直接选择一侧来消除冲突。
+在新工作树里按顺序 cherry-pick 核对过的本地功能提交；排除文档、skill 和上游提交，包含后续功能修正。发生冲突时逐文件整合，再 `git cherry-pick --continue`；无法安全处理则 `git cherry-pick --abort`，不要覆盖选一侧。
 
-若希望每个版本有独立补丁分支，可在新上游基线上创建新本地分支，只 cherry-pick 功能提交 `c7161f59`；无需迁移历史现场报告。若上游已经实现了相同能力，先比较行为与测试，避免重复应用。
+`c7161f59` 是最初的功能提交，不是未来永远唯一的补丁。每次核验上一交付版本的提交和后续改动。若上游已经实现相同能力，比较行为与测试后跳过，避免重复应用。
 
 更新后至少验证：
 
