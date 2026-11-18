@@ -1143,6 +1143,9 @@ pub struct BackendSettings {
     pub relay_profiles_enabled: bool,
     #[serde(rename = "enhancementsEnabled", default = "default_true")]
     pub enhancements_enabled: bool,
+    /// 桥接失效后自动重新注入。关闭时保留首次加载，仅停止后台自动修复。
+    #[serde(rename = "codexAppBridgeAutoRepair", default = "default_true")]
+    pub codex_app_bridge_auto_repair: bool,
     /// 管理器启动时及运行期间自动检查 Codex++ 更新（#1272）。默认开；
     /// 关闭后只在用户手动点「检查更新」时联网检查。
     #[serde(rename = "updateAutoCheck", default = "default_true")]
@@ -1555,6 +1558,7 @@ impl Default for BackendSettings {
             ccs_import_sources: BTreeMap::new(),
             relay_profiles_enabled: true,
             enhancements_enabled: true,
+            codex_app_bridge_auto_repair: true,
             update_auto_check: true,
             update_auto_download: true,
             update_skipped_version: String::new(),
@@ -3018,6 +3022,7 @@ fn merge_known_setting_fields(target: &mut Map<String, Value>, source: &Map<Stri
     if let Some(value) = source.get("enhancementsEnabled").and_then(Value::as_bool) {
         target.insert("enhancementsEnabled".to_string(), Value::Bool(value));
     }
+    merge_bool_setting(target, source, "codexAppBridgeAutoRepair");
     merge_bool_setting(target, source, "codexAppStandaloneQuotaUnlock");
     merge_bool_setting(target, source, "codexAppDisableWorkView");
     merge_bool_setting(target, source, "codexAppPluginMarketplaceUnlock");
@@ -4346,6 +4351,21 @@ mod tests {
         let settings: BackendSettings =
             serde_json::from_str(r#"{"sessionIndexRepairEnabled":false}"#).unwrap();
         assert!(!settings.session_index_repair_enabled);
+    }
+
+    #[test]
+    fn bridge_auto_repair_preserves_default_and_persists_opt_out() {
+        let defaults: BackendSettings = serde_json::from_str("{}").unwrap();
+        assert!(defaults.codex_app_bridge_auto_repair);
+        assert!(BackendSettings::default().codex_app_bridge_auto_repair);
+        let temp = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(temp.path().join("settings.json"));
+        let updated = store.update(json!({ "codexAppBridgeAutoRepair": false })).unwrap();
+        assert!(!updated.codex_app_bridge_auto_repair);
+        assert!(!store.load().unwrap().codex_app_bridge_auto_repair);
+        // 开关不影响增强总开关及首次加载条件。
+        assert!(updated.enhancements_enabled);
+        assert!(store.update(json!({ "codexAppBridgeAutoRepair": true })).unwrap().codex_app_bridge_auto_repair);
     }
 
     #[test]

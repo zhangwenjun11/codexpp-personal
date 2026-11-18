@@ -576,6 +576,7 @@ export type BackendSettings = WhaleBalanceSettings & {
   relayProfilesEnabled: boolean;
   localConfigProviderImported: boolean;
   enhancementsEnabled: boolean;
+  codexAppBridgeAutoRepair: boolean;
   codexAppStandaloneQuotaUnlock: boolean;
   codexAppPluginMarketplaceUnlock: boolean;
   codexAppModelWhitelistUnlock: boolean;
@@ -1663,6 +1664,7 @@ const defaultSettings: BackendSettings = {
   relayProfilesEnabled: true,
   localConfigProviderImported: false,
   enhancementsEnabled: true,
+  codexAppBridgeAutoRepair: true,
   codexAppStandaloneQuotaUnlock: false,
   codexAppPluginMarketplaceUnlock: true,
   codexAppModelWhitelistUnlock: true,
@@ -4876,6 +4878,10 @@ export function App() {
       refreshScriptMarket,
       refreshUserScriptInventory,
       reloadUserScripts: async () => { await reloadUserScripts(); },
+      repairCodexBridge: async () => {
+        const result = await run(() => call<CommandResult<Record<string, never>>>("repair_codex_bridge"));
+        return result?.message || t("恢复连接失败，请查看日志。");
+      },
       installMarketScript,
       setUserScriptsEnabled,
       setUserScriptsSkipNextStart,
@@ -5929,6 +5935,7 @@ type Actions = {
   refreshScriptMarket: (silent?: boolean, preserveRuntime?: boolean) => Promise<void>;
   refreshUserScriptInventory: () => Promise<SettingsResult | null>;
   reloadUserScripts: () => Promise<void>;
+  repairCodexBridge: () => Promise<string>;
   installMarketScript: (id: string) => Promise<void>;
   setUserScriptsEnabled: (enabled: boolean, host?: ExtensionHost) => Promise<void>;
   setUserScriptsSkipNextStart: (skip: boolean) => Promise<void>;
@@ -8937,6 +8944,8 @@ function EnhanceScreen({
     .filter((item) => RESTART_HINT.test(t(item.description))), [standaloneCards]);
   const restartOriginal = useRef(new Map<string, unknown>());
   const [restartBusy, setRestartBusy] = useState(false);
+  const [repairBusy, setRepairBusy] = useState(false);
+  const [repairMessage, setRepairMessage] = useState("");
   const onFormChange = (next: BackendSettings) => {
     for (const item of restartItems) {
       const before = builtinSettingValue(form, item.key);
@@ -9014,6 +9023,18 @@ function EnhanceScreen({
           <EnhancementSettingControl key={card.id} item={card.item} form={form} onFormChange={onFormChange} masterEnabled={masterEnabled} />
         ) : null))}
       </FeatureGroup>
+      <CxCard>
+        <EnhancementSettingControl item={enhancementItem("codexAppBridgeAutoRepair")} form={form} onFormChange={onFormChange} masterEnabled={masterEnabled} />
+        <p>{t("增强功能断线后，可手动恢复一次连接。不会重启 Codex，也不会开启自动修复。")}</p>
+        <button className="cx-secondary" disabled={repairBusy} type="button" onClick={() => void (async () => {
+          setRepairBusy(true);
+          setRepairMessage(t("正在恢复连接…"));
+          try { setRepairMessage(await actions.repairCodexBridge()); }
+          catch { setRepairMessage(t("恢复连接失败，请查看日志。")); }
+          finally { setRepairBusy(false); }
+        })()}>{repairBusy ? t("正在恢复连接…") : t("手动恢复连接")}</button>
+        {repairMessage ? <p role="status">{repairMessage}</p> : null}
+      </CxCard>
       </div>
     </div>
   );

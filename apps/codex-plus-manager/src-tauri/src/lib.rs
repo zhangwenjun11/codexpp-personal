@@ -586,6 +586,7 @@ pub fn run() {
             commands::plugin_market_install_status,
             commands::refresh_user_script_inventory,
             commands::reload_user_scripts,
+            commands::repair_codex_bridge,
             commands::install_market_script,
             commands::set_user_scripts_enabled,
             commands::set_user_scripts_skip_next_start,

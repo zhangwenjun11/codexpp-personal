@@ -16,6 +16,19 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 type NavigationHandler = Arc<dyn Fn(Value) -> Result<()> + Send + Sync>;
 static NAVIGATION_HANDLER: OnceLock<Mutex<Option<NavigationHandler>>> = OnceLock::new();
+static MANUAL_BRIDGE_REPAIR: OnceLock<Mutex<Option<BridgeReinjector>>> = OnceLock::new();
+
+/// 管理器直接调用，一次恢复，不依赖已失效的页面桥接，也不修改自动修复策略。
+pub async fn repair_bridge_once() -> Result<()> {
+    let repair = MANUAL_BRIDGE_REPAIR.get_or_init(|| Mutex::new(None))
+        .lock().unwrap_or_else(|error| error.into_inner()).clone();
+    run_manual_bridge_repair(repair).await
+}
+
+async fn run_manual_bridge_repair(repair: Option<BridgeReinjector>) -> Result<()> {
+    let repair = repair.context("当前没有可恢复的 Codex 增强连接，请先通过管理器启动 Codex")?;
+    repair().await
+}
 
 /// 显示同一进程中的主窗口；宿主可消费 pending navigation 后通知前端。
 pub fn set_navigation_handler(handler: impl Fn(Value) -> Result<()> + Send + Sync + 'static) {
@@ -131,6 +144,8 @@ fn record_session_probe(
 }
 
 fn clear_session_probe() {
+    *MANUAL_BRIDGE_REPAIR.get_or_init(|| Mutex::new(None))
+        .lock().unwrap_or_else(|error| error.into_inner()) = None;
     *session_probe_slot()
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = None;
@@ -256,6 +271,7 @@ impl EmbeddedSession {
     }
 
     async fn stop(self) -> Result<()> {
+        mark_session_closing(&self.state);
         let _ = self.stop.send(());
         tokio::task::spawn_blocking(move || self.thread.join())
             .await?
@@ -558,6 +574,7 @@ struct LauncherHooks {
     data: Arc<LauncherDataService>,
     runtime: Arc<LauncherRuntimeService>,
     bridge_context: Arc<Mutex<Option<BridgeContext>>>,
+    bridge_repair_gate: Arc<tokio::sync::Mutex<()>>,
     browser_monitor: Arc<Mutex<Option<codex_plus_core::native_browser::BrowserMonitor>>>,
     index_repair_due: Arc<AtomicBool>,
     session_state: Option<Arc<Mutex<SessionState>>>,
@@ -574,6 +591,7 @@ impl Default for LauncherHooks {
                 default_user_script_manager(),
             )),
             bridge_context: Arc::new(Mutex::new(None)),
+            bridge_repair_gate: Arc::new(tokio::sync::Mutex::new(())),
             browser_monitor: Arc::new(Mutex::new(None)),
             index_repair_due: Arc::new(AtomicBool::new(false)),
             session_state: None,
@@ -1478,6 +1496,33 @@ impl LaunchHooks for LauncherHooks {
         helper_port: u16,
         ctx: BridgeContext,
     ) -> anyhow::Result<()> {
+        let repair_gate = self.bridge_repair_gate.clone();
+        let state = self.session_state.clone();
+        let manual_ctx = ctx.clone();
+        let manual_runtime = self.runtime.clone();
+        let manual_gate = repair_gate.clone();
+        let session_runtime = tokio::runtime::Handle::current();
+        let manual: BridgeReinjector = Arc::new(move || {
+            let ctx = manual_ctx.clone();
+            let runtime = manual_runtime.clone();
+            let gate = manual_gate.clone();
+            let handle = session_runtime.clone();
+            let state = state.clone();
+            Box::pin(async move {
+                // 留在拥有该连接的会话运行时，停止会话时新桥接也随之释放。
+                handle.spawn(async move {
+                    if let Some(state) = &state {
+                        let state = state.lock().unwrap_or_else(|error| error.into_inner());
+                        anyhow::ensure!(state.ready && !state.closing, "Codex 正在启动或退出，请稍后再试");
+                    }
+                    let _guard = gate.try_lock().map_err(|_| anyhow::anyhow!("连接正在恢复，请稍后再试"))?;
+                    try_inject_with_context(debug_port, helper_port, ctx, runtime).await
+                }).await.context("Codex 增强会话已结束")?
+            })
+        });
+        *MANUAL_BRIDGE_REPAIR.get_or_init(|| Mutex::new(None))
+            .lock().unwrap_or_else(|error| error.into_inner()) = Some(manual);
+        let _guard = self.bridge_repair_gate.lock().await;
         inject_with_context(debug_port, helper_port, ctx, self.runtime.clone()).await
     }
 
@@ -1502,11 +1547,16 @@ impl LaunchHooks for LauncherHooks {
     async fn start_bridge_watchdog(&self, debug_port: u16, helper_port: u16) -> anyhow::Result<()> {
         let ctx = self.watchdog_bridge_context()?;
         let runtime = self.runtime.clone();
+        let repair_gate = self.bridge_repair_gate.clone();
         let reinjector: BridgeReinjector = Arc::new(move || {
             let ctx = ctx.clone();
             let runtime = runtime.clone();
+            let gate = repair_gate.clone();
             Box::pin(
-                async move { inject_with_context(debug_port, helper_port, ctx, runtime).await },
+                async move {
+                    let _guard = gate.lock().await;
+                    inject_with_context(debug_port, helper_port, ctx, runtime).await
+                },
             )
         });
         self.core.set_bridge_reinjector(reinjector).await;
@@ -2057,6 +2107,26 @@ fn default_user_script_manager() -> UserScriptManager {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn manual_bridge_repair_requires_session_and_never_retries() {
+        assert!(run_manual_bridge_repair(None).await.is_err());
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let failing: BridgeReinjector = Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { anyhow::bail!("test connection failed") })
+        });
+        assert!(run_manual_bridge_repair(Some(failing)).await.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let counter = calls.clone();
+        let successful: BridgeReinjector = Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(()) })
+        });
+        assert!(run_manual_bridge_repair(Some(successful)).await.is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
     use super::*;
 
     #[test]
@@ -3142,6 +3212,7 @@ mod tests {
                 ),
             )),
             bridge_context: Arc::new(Mutex::new(None)),
+            bridge_repair_gate: Arc::new(tokio::sync::Mutex::new(())),
             browser_monitor: Arc::new(Mutex::new(None)),
             index_repair_due: Arc::new(AtomicBool::new(false)),
             session_state: None,

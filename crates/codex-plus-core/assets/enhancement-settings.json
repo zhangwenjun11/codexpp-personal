@@ -69,6 +69,15 @@
       ]
     },
     {
+      "key": "codexAppBridgeAutoRepair",
+      "group": "core",
+      "control": "bool",
+      "title": "断线后自动修复",
+      "description": "增强功能连接失效后自动重新加载。关闭后仍会在启动时加载增强功能，断线时需手动重新加载。保存后在下一轮检查生效；已开始的修复可能继续到本轮结束。",
+      "masterGated": false,
+      "surfaces": ["manager", "codex"]
+    },
+    {
       "key": "sessionIndexRepairEnabled",
       "group": "core",
       "control": "bool",

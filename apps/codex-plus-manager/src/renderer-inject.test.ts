@@ -1399,6 +1399,35 @@ return (loaded) => { codexPlusBackendSettingsLoaded = loaded; renderCodexPlusMen
     assert.match(renderer, /\.codex-plus-backend-label\[data-status="degraded"\]/);
   });
 
+  it("does not claim automatic repair is running when the repair policy is off", async () => {
+    const { runInNewContext } = await import("node:vm");
+    const source = await readFile(new URL("../../../assets/inject/renderer-inject/40-backend-settings.js", import.meta.url), "utf8");
+    const start = source.indexOf("  function renderBackendStatus()");
+    const end = source.indexOf("  function withBackendTimeout", start);
+    const label = { dataset: {}, textContent: "" };
+    const indicator = { dataset: {}, title: "" };
+    const sidebar = { dataset: {}, title: "" };
+    const context = {
+      codexPlusBridgeFailureCount: 3,
+      CODEX_PLUS_BRIDGE_FAILURE_THRESHOLD: 3,
+      codexPlusBackendSettings: { codexAppBridgeAutoRepair: false },
+      codexPlusBackendStatus: { status: "ok" },
+      codexPlusSidebarNavId: "nav",
+      document: {
+        querySelector: (selector: string) => selector === "[data-codex-backend-status]" ? label : sidebar,
+        querySelectorAll: () => [indicator],
+      },
+    };
+    const render = `${source.slice(start, end)}\nrenderBackendStatus();`;
+    runInNewContext(render, context);
+    assert.equal(label.textContent, "桥接降级，自动修复已关闭");
+    assert.match(indicator.title, /自动修复已关闭/);
+    assert.match(sidebar.title, /自动修复已关闭/);
+    context.codexPlusBackendSettings.codexAppBridgeAutoRepair = true;
+    runInNewContext(render, context);
+    assert.equal(label.textContent, "桥接降级，自动修复中");
+  });
+
   it("keeps Windows Dream Skin compatible with the modern Codex main surface", async () => {
     const dreamSkinRenderer = await readFile(
       new URL("../../../assets/inject/upstream/dream-skin/windows/renderer-inject.js", import.meta.url),

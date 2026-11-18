@@ -1878,15 +1878,30 @@ impl LaunchHooks for DefaultLaunchHooks {
             let mut observed_browser_id: Option<String> = None;
             let mut bridge_health_failures = 0u8;
             let mut bridge_reinject_backoff = BridgeReinjectBackoff::default();
+            let mut observed_auto_repair_policy = None;
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
             loop {
                 tokio::select! {
                     biased;
                     _ = &mut shutdown_rx => break,
                     _ = interval.tick() => {
-                        let current_browser_id = match crate::cdp::browser_identity(debug_port).await {
-                            Ok(identity) => identity.browser_id().ok(),
-                            Err(_) => None,
+                        let auto_repair_enabled = SettingsStore::default().load()
+                            .map(|settings| settings.codex_app_bridge_auto_repair)
+                            .unwrap_or(false);
+                        if observed_auto_repair_policy != Some(auto_repair_enabled) {
+                            let _ = crate::diagnostic_log::append_diagnostic_log(
+                                "bridge.auto_repair_policy",
+                                serde_json::json!({ "enabled": auto_repair_enabled }),
+                            );
+                            observed_auto_repair_policy = Some(auto_repair_enabled);
+                        }
+                        let current_browser_id = if auto_repair_enabled {
+                            match crate::cdp::browser_identity(debug_port).await {
+                                Ok(identity) => identity.browser_id().ok(),
+                                Err(_) => None,
+                            }
+                        } else {
+                            None
                         };
                         let identity_changed = current_browser_id
                             .as_deref()
@@ -1899,6 +1914,7 @@ impl LaunchHooks for DefaultLaunchHooks {
                         let (pet_result, _) = tokio::join!(
                             sync_pet_real_mouse_overlay(debug_port, helper_port),
                             check_and_reinject_bridge_inner(
+                                auto_repair_enabled,
                                 debug_port,
                                 helper_port,
                                 identity_changed,
@@ -7035,6 +7051,7 @@ pub async fn check_and_reinject_bridge(debug_port: u16, helper_port: u16) -> boo
     let mut health_failures = BRIDGE_HEALTH_FAILURE_THRESHOLD.saturating_sub(1);
     let mut backoff = BridgeReinjectBackoff::default();
     check_and_reinject_bridge_inner(
+        true,
         debug_port,
         helper_port,
         false,
@@ -7301,6 +7318,7 @@ fn should_reinject_after_health_result(
 }
 
 async fn check_and_reinject_bridge_inner(
+    auto_repair_enabled: bool,
     debug_port: u16,
     helper_port: u16,
     browser_identity_changed: bool,
@@ -7308,6 +7326,13 @@ async fn check_and_reinject_bridge_inner(
     health_failures: &mut u8,
     backoff: &mut BridgeReinjectBackoff,
 ) -> bool {
+    // 在 CDP 探测与重注入之前退出；关闭开关后不再因旧失败计数自动修复。
+    // 显式调用的一次性修复入口仍可执行，首次启动注入也不经过此门控。
+    if !auto_repair_enabled {
+        *health_failures = 0;
+        backoff.reset();
+        return false;
+    }
     let healthy = if browser_identity_changed {
         Some(false)
     } else {
@@ -8679,6 +8704,29 @@ mod tests {
             true,
             &mut failures
         ));
+    }
+
+    #[tokio::test]
+    async fn disabled_bridge_auto_repair_skips_probe_and_reinjection() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let reinjector = counted_reinjector(calls.clone());
+        let mut failures = BRIDGE_HEALTH_FAILURE_THRESHOLD;
+        let mut backoff = BridgeReinjectBackoff::default();
+        backoff.record_attempt(std::time::Instant::now());
+        // 即使实例变化且旧失败计数已达阈值，也不能访问 CDP 或调用重注入器。
+        let repaired = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            check_and_reinject_bridge_inner(false, 0, 0, true, Some(reinjector), &mut failures, &mut backoff),
+        ).await.expect("禁用自动修复应立即返回，不能等待 CDP");
+        assert!(!repaired);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(failures, 0);
+        assert_eq!(backoff.consecutive_attempts, 0);
+        // 重新启用后仍沿用原有修复路径，不会永久停掉后台任务。
+        assert!(check_and_reinject_bridge_inner(
+            true, 0, 0, true, Some(counted_reinjector(calls.clone())), &mut failures, &mut backoff,
+        ).await);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]

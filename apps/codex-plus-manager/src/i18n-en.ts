@@ -2543,6 +2543,12 @@ export const EN_PLAIN: Record<string, string> = {
     "After switching provider or default model, sessions still on the previous default move to the new default before the next launch. Sessions with a manually chosen model are untouched. Takes effect after saving settings.",
   "启用": "Enable",
   "启用内置拓展": "Enable built-in extensions",
+  "断线后自动修复": "Automatically repair lost connections",
+  "手动恢复连接": "Restore connection manually",
+  "正在恢复连接…": "Restoring connection…",
+  "恢复连接失败，请查看日志。": "Connection recovery failed. Check the logs.",
+  "增强功能断线后，可手动恢复一次连接。不会重启 Codex，也不会开启自动修复。": "Restore the enhancement connection once after disconnection. This does not restart Codex or enable automatic repair.",
+  "增强功能连接失效后自动重新加载。关闭后仍会在启动时加载增强功能，断线时需手动重新加载。保存后在下一轮检查生效；已开始的修复可能继续到本轮结束。": "Automatically reload enhancements when their connection fails. When disabled, enhancements still load at startup, but a lost connection requires a manual reload. Applies on the next check; a repair already in progress may finish its current cycle.",
   "独立模式": "Standalone mode",
   "增强总开关关闭后仍会生效的补丁。":
     "Patches that still apply after the enhancement master switch is turned off.",

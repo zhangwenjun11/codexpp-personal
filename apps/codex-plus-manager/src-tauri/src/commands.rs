@@ -7096,6 +7096,14 @@ pub async fn refresh_user_script_inventory() -> CommandResult<SettingsPayload> {
 }
 
 #[tauri::command]
+pub async fn repair_codex_bridge() -> CommandResult<Value> {
+    match codex_plus_launcher::repair_bridge_once().await {
+        Ok(()) => ok("增强连接已恢复。自动修复开关保持不变。", json!({})),
+        Err(error) => failed(&format!("恢复连接失败：{error:#}"), json!({})),
+    }
+}
+
+#[tauri::command]
 pub async fn reload_user_scripts() -> CommandResult<SettingsPayload> {
     let debug_port = StatusStore::default()
         .load_latest()

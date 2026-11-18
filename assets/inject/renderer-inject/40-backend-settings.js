@@ -251,6 +251,7 @@
 
   function renderBackendStatus() {
     const bridgeDegraded = codexPlusBridgeFailureCount >= CODEX_PLUS_BRIDGE_FAILURE_THRESHOLD;
+    const autoRepair = codexPlusBackendSettings.codexAppBridgeAutoRepair !== false;
     const rawStatus = codexPlusBackendStatus.status || "failed";
     const status = bridgeDegraded && rawStatus === "ok" ? "degraded" : rawStatus;
     if (codexPlusBackendStatus.version) {
@@ -259,7 +260,9 @@
         node.textContent = `Codex++ ${codexPlusVersion}`;
       });
     }
-    const labelFallback = status === "ok" ? "后端已连接" : status === "degraded" ? "桥接降级，自动修复中" : status === "checking" ? "正在检查后端…" : "未连接";
+    const degradedLabel = autoRepair ? "桥接降级，自动修复中" : "桥接降级，自动修复已关闭";
+    const degradedTitle = autoRepair ? "后端可达，桥接降级，正在自动修复" : "后端可达，桥接降级，自动修复已关闭";
+    const labelFallback = status === "ok" ? "后端已连接" : status === "degraded" ? degradedLabel : status === "checking" ? "正在检查后端…" : "未连接";
     const label = document.querySelector("[data-codex-backend-status]");
     if (label) {
       label.dataset.status = status;
@@ -267,12 +270,12 @@
     }
     document.querySelectorAll("[data-codex-backend-indicator]").forEach((indicator) => {
       indicator.dataset.status = status;
-      indicator.title = status === "ok" ? "后端已连接" : status === "degraded" ? "后端可达，桥接降级，正在自动修复" : status === "checking" ? "正在检查后端" : "未连接";
+      indicator.title = status === "ok" ? "后端已连接" : status === "degraded" ? degradedTitle : status === "checking" ? "正在检查后端" : "未连接";
     });
     const sidebarStatus = document.querySelector(`#${codexPlusSidebarNavId} .codex-plus-sidebar-nav-status`);
     if (sidebarStatus) {
       sidebarStatus.dataset.status = status;
-      sidebarStatus.title = status === "ok" ? "后端已连接" : status === "degraded" ? "后端可达，桥接降级，正在自动修复" : status === "checking" ? "正在检查后端" : "未连接";
+      sidebarStatus.title = status === "ok" ? "后端已连接" : status === "degraded" ? degradedTitle : status === "checking" ? "正在检查后端" : "未连接";
     }
   }
 
