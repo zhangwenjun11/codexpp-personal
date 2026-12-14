@@ -196,7 +196,7 @@
       .replaceAll("'", "&#39;");
   }
 
-  function confirmDelete(title, hostId = "local", uncreated = false) {
+  function confirmDelete(title, hostId = "local", uncreated = false, nativeLocal = false) {
     document.querySelectorAll(".codex-delete-confirm-overlay").forEach((node) => {
       node.__codexDeleteConfirmCleanup?.();
       node.remove();
@@ -208,10 +208,10 @@
       overlay.innerHTML = `
         <div class="codex-delete-confirm-content" role="dialog" aria-modal="true" aria-label="删除会话">
           <div class="codex-delete-confirm-title">删除会话</div>
-          <div class="codex-delete-confirm-message">删除“${escapeHtml(title)}”？${uncreated ? "这将关闭尚未创建成功的会话，无法撤销。" : hostId !== "local" ? "这将永久删除远端任务及其子任务，无法撤销。" : ""}</div>
+          <div class="codex-delete-confirm-message">删除“${escapeHtml(title)}”？${uncreated ? "这将关闭尚未创建成功的会话，无法撤销。" : hostId !== "local" ? "这将永久删除远端任务及其子任务，无法撤销。" : nativeLocal ? "这将永久删除该会话、子代理会话和附属侧聊，不备份，无法撤销。" : ""}</div>
           <div class="codex-delete-confirm-actions">
             <button type="button" data-codex-delete-cancel="true">取消</button>
-            <button type="button" data-codex-delete-confirm="true">删除</button>
+            <button type="button" data-codex-delete-confirm="true">${nativeLocal ? "永久删除" : "删除"}</button>
           </div>
         </div>
       `;
@@ -521,19 +521,6 @@
     }
   }
 
-  /**
-   * 快速删除（#48）：设置「删除会话时不再确认」打开后，本机会话跳过确认弹窗。
-   * 本机删除有备份并可在提示里撤销；远端 / SSH 会话是永久删除、无法撤销，始终要确认。
-   */
-  function sessionDeleteSkipsConfirm(hostId) {
-    if (hostId !== "local") return false;
-    try {
-      return codexPlusSettings().sessionDeleteSkipConfirm === true;
-    } catch {
-      return false;
-    }
-  }
-
   function openDeleteConfirmForRow(row, button, ref, event) {
     event.preventDefault();
     event.stopPropagation();
@@ -555,7 +542,11 @@
       return;
     }
     ref = { session_id: ref.session_id, title: ref.title, host_id: ref.host_id };
-    const confirmation = sessionDeleteSkipsConfirm(ref.host_id) ? Promise.resolve(true) : confirmDelete(ref.title, ref.host_id);
+    // 弹窗与请求使用同一份模式快照，避免确认期间设置同步把备份删除升级为永久删除。
+    const settings = codexPlusSettings();
+    const nativeLocal = ref.host_id === "local" && settings.sessionDeleteNative === true;
+    const skipConfirm = ref.host_id === "local" && !nativeLocal && settings.sessionDeleteSkipConfirm === true;
+    const confirmation = skipConfirm ? Promise.resolve(true) : confirmDelete(ref.title, ref.host_id, false, nativeLocal);
     return confirmation.then(async (confirmed) => {
       if (!confirmed) return;
       if (!row.isConnected || !sameDeletedSessionRef(sessionRefFromRow(row), ref)) {
@@ -564,16 +555,16 @@
       }
       releaseDeleteFocus(row, button);
       const requestContext = { wasCurrent: isCurrentSessionRow(row, ref), locationHref: window.location.href };
-      const result = await postJson("/delete", ref);
+      const result = nativeLocal ? await deleteNativeSession(ref, true) : await postJson("/delete", ref);
       if (result.status === "server_deleted" || result.status === "local_deleted") {
         if (result.session_id && result.session_id !== ref.session_id) {
           showToast("删除结果与请求会话不一致，未更新界面", null);
           return;
         }
-        // 远端由原生同主机 thread/deleted 通知更新，不能移除可能已重用的本地 DOM。
+        // 原生删除由同主机 thread/deleted 通知更新，仅备份删除需要手动清理侧栏。
         let navigationNotice = null;
         let hiddenRowIds = [];
-        if (ref.host_id === "local") {
+        if (ref.host_id === "local" && result.status === "local_deleted") {
           // 在移除前读原始 id：行可能带 host 前缀，与规范化后的 session_id 不同。
           const rawThreadId = row.isConnected && sameDeletedSessionRef(sessionRefFromRow(row), ref)
             ? row.getAttribute("data-app-action-sidebar-thread-id") || ""

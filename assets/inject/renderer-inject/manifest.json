@@ -8,7 +8,7 @@
     {
       "name": "01-i18n-en.generated.js",
       "description": "注入页英文词典与模式表（由 assemble-inject-i18n.mjs 生成）",
-      "lines": 2996
+      "lines": 2999
     },
     {
       "name": "01-registry.js",
@@ -18,12 +18,12 @@
     {
       "name": "10-style.js",
       "description": "样式注入、默认设置、后端设置映射、梦皮主题变量与持久化",
-      "lines": 4463
+      "lines": 4465
     },
     {
       "name": "20-menu.js",
       "description": "Codex++ 菜单、后端设置加载、插件解锁策略与版本判定",
-      "lines": 708
+      "lines": 709
     },
     {
       "name": "30-service-tier.js",
@@ -113,7 +113,7 @@
     {
       "name": "60-plugin-marketplace.js",
       "description": "插件市场请求/响应补丁、本地兜底与合并",
-      "lines": 2166
+      "lines": 2177
     },
     {
       "name": "62-plugin-market-adapter.js",
@@ -133,7 +133,7 @@
     {
       "name": "80-session-share.js",
       "description": "会话运行时工具：提示条、会话删除与撤销、Markdown 导出",
-      "lines": 744
+      "lines": 735
     },
     {
       "name": "81-capacity-auto-retry.js",

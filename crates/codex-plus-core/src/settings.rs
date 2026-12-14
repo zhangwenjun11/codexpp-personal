@@ -1460,7 +1460,10 @@ pub struct BackendSettings {
     pub codex_app_model_whitelist_unlock: bool,
     #[serde(rename = "codexAppSessionDelete", default = "default_true")]
     pub codex_app_session_delete: bool,
-    /// 快速删除（#48）：本地会话删除时跳过确认弹窗；远端会话仍强制确认。默认关。
+    /// 仅影响侧栏本机会话。原生永久删除始终要求确认。
+    #[serde(rename = "codexAppSessionDeleteNative", default = "default_true")]
+    pub codex_app_session_delete_native: bool,
+    /// 快速删除（#48）仅适用于本机备份删除。
     #[serde(rename = "codexAppSessionDeleteSkipConfirm", default)]
     pub codex_app_session_delete_skip_confirm: bool,
     #[serde(rename = "codexAppSideChatSave", default)]
@@ -1984,6 +1987,7 @@ impl Default for BackendSettings {
             codex_app_plugin_marketplace_unlock: true,
             codex_app_model_whitelist_unlock: true,
             codex_app_session_delete: true,
+            codex_app_session_delete_native: true,
             codex_app_session_delete_skip_confirm: false,
             codex_app_side_chat_save: false,
             codex_app_markdown_export: true,
@@ -3898,6 +3902,7 @@ fn merge_known_setting_fields(target: &mut Map<String, Value>, source: &Map<Stri
     merge_bool_setting(target, source, "codexAppPluginMarketplaceUnlock");
     merge_bool_setting(target, source, "codexAppModelWhitelistUnlock");
     merge_bool_setting(target, source, "codexAppSessionDelete");
+    merge_bool_setting(target, source, "codexAppSessionDeleteNative");
     merge_bool_setting(target, source, "codexAppSessionDeleteSkipConfirm");
     merge_bool_setting(target, source, "codexAppSideChatSave");
     merge_bool_setting(target, source, "codexAppMarkdownExport");
@@ -7418,6 +7423,22 @@ experimental_bearer_token = "sk-existing""#
         assert!(store.load().unwrap().codex_app_turn_rewind);
         store.update(json!({ "codexAppTurnRewind": false })).unwrap();
         assert!(!store.load().unwrap().codex_app_turn_rewind);
+    }
+
+    #[test]
+    fn session_delete_native_defaults_on_and_preserves_quick_delete_preference() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        std::fs::write(&path, r#"{"codexAppSessionDeleteSkipConfirm":true}"#).unwrap();
+        let store = SettingsStore::new(path);
+        assert!(BackendSettings::default().codex_app_session_delete_native);
+        assert!(store.load().unwrap().codex_app_session_delete_native);
+        for native in [false, true] {
+            store.update(json!({ "codexAppSessionDeleteNative": native })).unwrap();
+            let loaded = store.load().unwrap();
+            assert_eq!(loaded.codex_app_session_delete_native, native);
+            assert!(loaded.codex_app_session_delete_skip_confirm);
+        }
     }
 
     #[test]

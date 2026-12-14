@@ -111,7 +111,8 @@ function deleteFixture() {
   const request = deferred<any>();
   const confirmations: string[] = [], requests: any[] = [], diagnostics: any[] = [], toasts: string[] = [], timers: number[] = [], refreshes: any[] = [];
   let reloads = 0;
-  const settings: Record<string, unknown> = {};
+  // 原有删除和撤销用例显式选择备份模式。
+  const settings: Record<string, unknown> = { sessionDeleteNative: false };
   const location: any = { href: "", pathname: "", search: "", hash: "", reload: () => { reloads += 1; } };
   const setLocation = (href: string) => { const url = new URL(href); Object.assign(location, { href: url.href, pathname: url.pathname, search: url.search, hash: url.hash }); };
   const activate = (id: string) => {
@@ -145,6 +146,7 @@ function deleteFixture() {
     rpc: { sendRequest: (method: string, params: any) => { refreshes.push({ method, params }); return Promise.resolve({}); } },
   });
   vm.runInContext(`${refHelpers}\n${singleFunction(refs, "locationThreadId")}\n${singleFunction(refs, "currentSessionRef")}\n${deletion.slice(deletion.indexOf("  function rowHref(row)"), deletion.indexOf("  async function exportMarkdown(ref)"))}\n${singleFunction(deletion, "uncreatedSessionActionFromRow")}\n${singleFunction(deletion, "deleteUncreatedSession")}\n${singleFunction(deletion, "installDeleteButtonEventDelegation")}\n${singleFunction(deletion, "refreshRecentConversationsForHost")}\nfunction signal(e,t){return rpc.sendRequest(e,t)}; loadOptionalCodexAppModule=async()=>({signal});`, context);
+  vm.runInContext(singleFunction(refs, "deleteNativeSession"), context);
   const begin = async (element = rows[0]) => { context.openDeleteConfirmForRow(element, button, context.sessionRefFromRow(element), { preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} }); await flush(); };
   const finish = async (result = { status: "local_deleted", session_id: requests[0]?.session_id, message: "deleted" }) => { request.resolve(result); await flush(); };
   return { context, settings, rows, native, buttons, button, listeners, requests, confirmations, diagnostics, timers, toasts, refreshes, styles, begin, finish, activate, setLocation, reloads: () => reloads };
@@ -595,6 +597,86 @@ test("observer callback hides rebuilt rows of a deleted thread before the first 
   const scanAt = observer.indexOf("scheduleScan(mutations);");
   assert.ok(hideAt > 0, "观察器回调里要同步过滤已删会话");
   assert.ok(scanAt > hideAt, "过滤要在排常规扫描之前");
+});
+
+test("native deletion defaults on and temporarily disables quick delete without changing its saved value", () => {
+  const style = shard("10-style.js");
+  const button = { dataset: {} as Record<string, string>, disabled: false, getAttribute: () => "sessionDeleteSkipConfirm", setAttribute() {} };
+  const backend = { codexAppSessionDeleteSkipConfirm: true, codexAppSessionDeleteNative: undefined as boolean | undefined };
+  const context = vm.createContext({
+    window: {}, conversationViewDefaultWidth: 900, codexPlusBackendSettings: backend,
+    codexPlusBackendSettingsLoaded: true, document: { querySelectorAll: () => [button] },
+    refreshConversationViewControls() {},
+  });
+  vm.runInContext(style.slice(style.indexOf("  function defaultCodexPlusSettings()"), style.indexOf("  // Dream skin runtime")), context);
+  vm.runInContext(singleFunction(shard("20-menu.js"), "renderCodexPlusMenu"), context);
+  for (const native of [undefined, false, true]) {
+    backend.codexAppSessionDeleteNative = native;
+    context.renderCodexPlusMenu();
+    assert.equal(context.codexPlusSettings().sessionDeleteNative, native ?? true);
+    assert.equal(button.disabled, native ?? true);
+    assert.equal(button.dataset.enabled, String(native === false));
+    assert.equal(backend.codexAppSessionDeleteSkipConfirm, true);
+  }
+});
+
+test("native deletion always confirms and targets only the selected local thread via RPC", async () => {
+  const f = deleteFixture();
+  Object.assign(f.settings, { sessionDeleteNative: true, sessionDeleteSkipConfirm: true });
+  const calls: string[][] = [];
+  const answer = deferred<boolean>();
+  f.context.confirmDelete = (_title: string, host: string, pending: boolean, native: boolean) => {
+    assert.deepEqual([host, pending, native], ["local", false, true]);
+    return answer.promise;
+  };
+  f.context.codexPlusAppServerClient = (host: string) => ({
+    hostId: host, sendRequest: (method: string, params: any) => { calls.push([host, method, params.threadId]); return {}; },
+  });
+  await f.begin(f.rows[1]);
+  assert.equal(calls.length, 0);
+  answer.resolve(true);
+  await flush();
+  assert.deepEqual(calls, [["local", "thread/delete", otherUuid]]);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.styles.size, 0);
+  assert.equal(f.native.clicks, 0);
+  assert.match(f.toasts[0], /永久删除/);
+});
+
+test("cancel, missing client, wrong host and RPC failure never fall back to local storage", async () => {
+  for (const cause of ["cancel", "missing", "wrong-host", "failure", "rejected"]) {
+    const f = deleteFixture();
+    f.settings.sessionDeleteNative = true;
+    f.context.confirmDelete = () => Promise.resolve(cause !== "cancel");
+    let calls = 0;
+    f.context.codexPlusAppServerClient = () => cause === "missing" ? null : {
+      hostId: cause === "wrong-host" ? "ssh:fixture" : "local",
+      sendRequest() {
+        calls++;
+        if (cause === "failure") throw new Error("disconnected");
+        return { status: "failed" };
+      },
+    };
+    await f.begin();
+    assert.equal(calls, ["failure", "rejected"].includes(cause) ? 1 : 0);
+    assert.equal(f.requests.length, 0);
+    assert.equal(f.rows[0].removed, false);
+    assert.equal(f.toasts.length, cause === "cancel" ? 0 : 1);
+    if (cause !== "cancel") assert.match(f.toasts[0], /未找到|未确认/);
+  }
+});
+
+test("changing settings during backup confirmation cannot upgrade it to permanent deletion", async () => {
+  const f = deleteFixture();
+  const answer = deferred<boolean>();
+  f.context.confirmDelete = () => answer.promise;
+  await f.begin();
+  f.settings.sessionDeleteNative = true;
+  answer.resolve(true);
+  await flush();
+  assert.equal(f.requests.length, 1);
+  await f.finish();
+  assert.equal(f.rows[0].removed, true);
 });
 
 test("quick delete skips confirmation only for local sessions (#48)", async () => {

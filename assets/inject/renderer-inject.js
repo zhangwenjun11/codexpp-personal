@@ -1273,6 +1273,7 @@
     "会话已删除，请点击新聊天继续": "Conversation deleted. Click New chat to continue",
     "会话已变化，请重新选择后删除": "Conversation changed. Please select it again to delete",
     "会话已开始其他回复，请等待结束后重新发送": "Another response has started in this conversation. Wait for it to finish before resending",
+    "会话已永久删除，无法撤销": "Chat permanently deleted. This cannot be undone.",
     "会话开始": "Session start",
     "会话开始前给 shell 环境拍快照，加速后续命令。": "Snapshot the shell environment before starting to speed up subsequent commands.",
     "会话开始时注入分支信息": "Inject git branch on session start",
@@ -1512,6 +1513,7 @@
     "原生 Fast 强制解锁": "Force unlock native Fast",
     "原生会话归属暂不可读": "Native session ownership is currently unreadable",
     "原生会话目录暂不可用": "Native session directory is currently unavailable",
+    "原生删除结果未确认，请刷新会话列表后再检查": "Deletion could not be confirmed. Refresh the chat list to check.",
     "原生插件接口请求失败": "Native plugin API request failed",
     "原生浏览器状态": "Native browser status",
     "原生状态暂不可读": "Native state is currently unreadable",
@@ -3520,6 +3522,7 @@
     [/^选择 (.+)$/, "Select $1"],
     [/^删除“(.+)”？这将关闭尚未创建成功的会话，无法撤销。$/, "Delete \"$1\"? This will close the uncreated session and cannot be undone."],
     [/^删除“(.+)”？这将永久删除远端任务及其子任务，无法撤销。$/, "Delete \"$1\"? This will permanently delete the remote task and its subtasks and cannot be undone."],
+    [/^删除“(.+)”？这将永久删除该会话、子代理会话和附属侧聊，不备份，无法撤销。$/, "Delete \"$1\"? This permanently deletes the chat, its subagent chats and attached side chats without a backup. This cannot be undone."],
     [/^删除“(.+)”？$/, "Delete \"$1\"?"],
     [/^关闭待创建会话失败：(.+)$/, "Failed to close pending session: $1"],
     [/^自动重试已达上限 (\d+) 次，仍未抢到模型容量；可点浮标上的「继续」再试。$/, "Auto-retry reached the limit ($1) without securing capacity; click \"Resume\" on the floating badge to retry."],
@@ -7590,13 +7593,14 @@
     // 引用 prelude 常量会直接 ReferenceError。与 00-prelude.js 里
     // capacityAutoRetryDefaultMaxAttempts / capacityAutoRetryDefaultIntervalSeconds 的一致性
     // 由 capacity-auto-retry.test.ts 的防漂移用例守住。
-    return { sideChatSave: false, pluginMarketplaceUnlock: true, modelWhitelistUnlock: true, sessionDelete: true, sessionDeleteSkipConfirm: false, markdownExport: true, pasteFix: false, promptArgs: true, slashSkillsBar: true, offlineAutoReview: false, statsigOverrides: false, reportedUsageCompaction: false, threadIdBadge: false, conversationView: false, conversationViewMaxWidth: conversationViewDefaultWidth, threadScrollRestore: true, historyTurnRecovery: false, nativeMenuPlacement: true, nativeFastUnlock: false, petRealMouseLook: false, activityOverlayRight: false, stepwise: false, answerOutline: false, turnRewind: false, capacityAutoRetry: false, capacityAutoRetryMaxAttempts: 15, capacityAutoRetryIntervalSeconds: 0, dreamSkinEnabled: false, dreamSkinPaused: false, dreamSkinThemeConfig: window.__CODEX_PLUS_DREAM_SKIN_THEME__ || {}, dreamSkinImagePath: "" };
+    return { sideChatSave: false, pluginMarketplaceUnlock: true, modelWhitelistUnlock: true, sessionDelete: true, sessionDeleteNative: true, sessionDeleteSkipConfirm: false, markdownExport: true, pasteFix: false, promptArgs: true, slashSkillsBar: true, offlineAutoReview: false, statsigOverrides: false, reportedUsageCompaction: false, threadIdBadge: false, conversationView: false, conversationViewMaxWidth: conversationViewDefaultWidth, threadScrollRestore: true, historyTurnRecovery: false, nativeMenuPlacement: true, nativeFastUnlock: false, petRealMouseLook: false, activityOverlayRight: false, stepwise: false, answerOutline: false, turnRewind: false, capacityAutoRetry: false, capacityAutoRetryMaxAttempts: 15, capacityAutoRetryIntervalSeconds: 0, dreamSkinEnabled: false, dreamSkinPaused: false, dreamSkinThemeConfig: window.__CODEX_PLUS_DREAM_SKIN_THEME__ || {}, dreamSkinImagePath: "" };
   }
 
   const codexPlusBackendSettingMap = {
     pluginMarketplaceUnlock: "codexAppPluginMarketplaceUnlock",
     modelWhitelistUnlock: "codexAppModelWhitelistUnlock",
     sessionDelete: "codexAppSessionDelete",
+    sessionDeleteNative: "codexAppSessionDeleteNative",
     sessionDeleteSkipConfirm: "codexAppSessionDeleteSkipConfirm",
     sideChatSave: "codexAppSideChatSave",
     markdownExport: "codexAppMarkdownExport",
@@ -7671,6 +7675,7 @@
         pluginMarketplaceUnlock: false,
         modelWhitelistUnlock: false,
         sessionDelete: false,
+        sessionDeleteNative: false,
         sessionDeleteSkipConfirm: false,
         markdownExport: false,
         sideChatSave: false,
@@ -8586,10 +8591,11 @@
     document.querySelectorAll(".codex-plus-toggle[data-codex-plus-setting]").forEach((button) => {
       const key = button.getAttribute("data-codex-plus-setting");
       const waitsForBackend = codexPlusBackendMappedSettings.has(key) && !codexPlusBackendSettingsLoaded;
-      button.dataset.enabled = String(!!settings[key]);
+      const requiresConfirm = key === "sessionDeleteSkipConfirm" && settings.sessionDeleteNative === true;
+      button.dataset.enabled = String(!requiresConfirm && !!settings[key]);
       button.setAttribute("aria-checked", button.dataset.enabled);
       button.dataset.pending = String(waitsForBackend);
-      button.disabled = waitsForBackend || button.dataset.relayUnneeded === "true";
+      button.disabled = waitsForBackend || requiresConfirm || button.dataset.relayUnneeded === "true";
     });
     refreshConversationViewControls();
     if (typeof syncCodexAmbientSuggestionsToggles === "function") syncCodexAmbientSuggestionsToggles();
@@ -28249,23 +28255,34 @@ ${entry.proxy ?? ""}${access}${active}`)}`;
     return snake || camel;
   }
 
-  async function deleteRemoteSession(ref) {
+  async function deleteNativeSession(ref, local = false) {
     const failed = (message) => ({ status: "failed", session_id: ref.session_id, message, undo_token: null, backup_path: null });
-    if (!ref.host_id || ref.host_id === "local" || !normalizedCodexThreadUuid(ref.session_id)) {
-      return failed("无法安全确定远端会话归属，未进行本地删除");
+    const threadId = normalizedCodexThreadUuid(ref.session_id);
+    if (!ref.host_id || (ref.host_id === "local") !== local || !threadId) {
+      return failed("无法确定会话主机归属，未删除");
     }
     try {
       let client = null;
-      try { client = await discoverNativeHostClient(ref); } catch {}
-      client = client || nativeHostClient(ref.host_id);
+      if (local) {
+        try { client = await codexPlusAppServerClient("local"); } catch {}
+      } else {
+        try { client = await discoverNativeHostClient(ref); } catch {}
+        client = client || nativeHostClient(ref.host_id);
+      }
+      if (client?.disposed === true || (typeof client?.hostId === "string" && client.hostId !== ref.host_id)) client = null;
       if (!client) return failed("当前未找到对应主机的原生删除客户端；请使用 Codex 原生删除，未进行本地回退");
-      const result = await client.sendRequest("thread/delete", { threadId: ref.session_id });
+      const result = await client.sendRequest("thread/delete", { threadId });
       if (result?.error || result?.status === "failed") throw new Error("native deletion failed");
       // 原生 thread/deleted 通知由同 host manager 清理缓存；这里不碰本地库或伪造 undo。
-      return { status: "server_deleted", session_id: ref.session_id, message: "远端任务及子任务已永久删除，无法撤销", undo_token: null, backup_path: null };
+      const message = local ? "会话已永久删除，无法撤销" : "远端任务及子任务已永久删除，无法撤销";
+      return { status: "server_deleted", session_id: ref.session_id, message, undo_token: null, backup_path: null };
     } catch {
-      return failed("远端删除结果未确认，未进行本地回退；请先刷新远端状态再决定是否重试");
+      return failed(local ? "原生删除结果未确认，请刷新会话列表后再检查" : "远端删除结果未确认，未进行本地回退；请先刷新远端状态再决定是否重试");
     }
+  }
+
+  function deleteRemoteSession(ref) {
+    return deleteNativeSession(ref);
   }
 
   if (window.__CODEX_PLUS_TEST_SESSION_REF__) {
@@ -35608,7 +35625,7 @@ ${entry.proxy ?? ""}${access}${active}`)}`;
       .replaceAll("'", "&#39;");
   }
 
-  function confirmDelete(title, hostId = "local", uncreated = false) {
+  function confirmDelete(title, hostId = "local", uncreated = false, nativeLocal = false) {
     document.querySelectorAll(".codex-delete-confirm-overlay").forEach((node) => {
       node.__codexDeleteConfirmCleanup?.();
       node.remove();
@@ -35620,10 +35637,10 @@ ${entry.proxy ?? ""}${access}${active}`)}`;
       overlay.innerHTML = `
         <div class="codex-delete-confirm-content" role="dialog" aria-modal="true" aria-label="删除会话">
           <div class="codex-delete-confirm-title">删除会话</div>
-          <div class="codex-delete-confirm-message">删除“${escapeHtml(title)}”？${uncreated ? "这将关闭尚未创建成功的会话，无法撤销。" : hostId !== "local" ? "这将永久删除远端任务及其子任务，无法撤销。" : ""}</div>
+          <div class="codex-delete-confirm-message">删除“${escapeHtml(title)}”？${uncreated ? "这将关闭尚未创建成功的会话，无法撤销。" : hostId !== "local" ? "这将永久删除远端任务及其子任务，无法撤销。" : nativeLocal ? "这将永久删除该会话、子代理会话和附属侧聊，不备份，无法撤销。" : ""}</div>
           <div class="codex-delete-confirm-actions">
             <button type="button" data-codex-delete-cancel="true">取消</button>
-            <button type="button" data-codex-delete-confirm="true">删除</button>
+            <button type="button" data-codex-delete-confirm="true">${nativeLocal ? "永久删除" : "删除"}</button>
           </div>
         </div>
       `;
@@ -35933,19 +35950,6 @@ ${entry.proxy ?? ""}${access}${active}`)}`;
     }
   }
 
-  /**
-   * 快速删除（#48）：设置「删除会话时不再确认」打开后，本机会话跳过确认弹窗。
-   * 本机删除有备份并可在提示里撤销；远端 / SSH 会话是永久删除、无法撤销，始终要确认。
-   */
-  function sessionDeleteSkipsConfirm(hostId) {
-    if (hostId !== "local") return false;
-    try {
-      return codexPlusSettings().sessionDeleteSkipConfirm === true;
-    } catch {
-      return false;
-    }
-  }
-
   function openDeleteConfirmForRow(row, button, ref, event) {
     event.preventDefault();
     event.stopPropagation();
@@ -35967,7 +35971,11 @@ ${entry.proxy ?? ""}${access}${active}`)}`;
       return;
     }
     ref = { session_id: ref.session_id, title: ref.title, host_id: ref.host_id };
-    const confirmation = sessionDeleteSkipsConfirm(ref.host_id) ? Promise.resolve(true) : confirmDelete(ref.title, ref.host_id);
+    // 弹窗与请求使用同一份模式快照，避免确认期间设置同步把备份删除升级为永久删除。
+    const settings = codexPlusSettings();
+    const nativeLocal = ref.host_id === "local" && settings.sessionDeleteNative === true;
+    const skipConfirm = ref.host_id === "local" && !nativeLocal && settings.sessionDeleteSkipConfirm === true;
+    const confirmation = skipConfirm ? Promise.resolve(true) : confirmDelete(ref.title, ref.host_id, false, nativeLocal);
     return confirmation.then(async (confirmed) => {
       if (!confirmed) return;
       if (!row.isConnected || !sameDeletedSessionRef(sessionRefFromRow(row), ref)) {
@@ -35976,16 +35984,16 @@ ${entry.proxy ?? ""}${access}${active}`)}`;
       }
       releaseDeleteFocus(row, button);
       const requestContext = { wasCurrent: isCurrentSessionRow(row, ref), locationHref: window.location.href };
-      const result = await postJson("/delete", ref);
+      const result = nativeLocal ? await deleteNativeSession(ref, true) : await postJson("/delete", ref);
       if (result.status === "server_deleted" || result.status === "local_deleted") {
         if (result.session_id && result.session_id !== ref.session_id) {
           showToast("删除结果与请求会话不一致，未更新界面", null);
           return;
         }
-        // 远端由原生同主机 thread/deleted 通知更新，不能移除可能已重用的本地 DOM。
+        // 原生删除由同主机 thread/deleted 通知更新，仅备份删除需要手动清理侧栏。
         let navigationNotice = null;
         let hiddenRowIds = [];
-        if (ref.host_id === "local") {
+        if (ref.host_id === "local" && result.status === "local_deleted") {
           // 在移除前读原始 id：行可能带 host 前缀，与规范化后的 session_id 不同。
           const rawThreadId = row.isConnected && sameDeletedSessionRef(sessionRefFromRow(row), ref)
             ? row.getAttribute("data-app-action-sidebar-thread-id") || ""

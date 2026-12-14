@@ -3,10 +3,11 @@
     document.querySelectorAll(".codex-plus-toggle[data-codex-plus-setting]").forEach((button) => {
       const key = button.getAttribute("data-codex-plus-setting");
       const waitsForBackend = codexPlusBackendMappedSettings.has(key) && !codexPlusBackendSettingsLoaded;
-      button.dataset.enabled = String(!!settings[key]);
+      const requiresConfirm = key === "sessionDeleteSkipConfirm" && settings.sessionDeleteNative === true;
+      button.dataset.enabled = String(!requiresConfirm && !!settings[key]);
       button.setAttribute("aria-checked", button.dataset.enabled);
       button.dataset.pending = String(waitsForBackend);
-      button.disabled = waitsForBackend || button.dataset.relayUnneeded === "true";
+      button.disabled = waitsForBackend || requiresConfirm || button.dataset.relayUnneeded === "true";
     });
     refreshConversationViewControls();
     if (typeof syncCodexAmbientSuggestionsToggles === "function") syncCodexAmbientSuggestionsToggles();

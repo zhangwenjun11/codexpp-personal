@@ -229,12 +229,23 @@
       "group": "chat",
       "control": "bool",
       "title": "会话删除",
-      "description": "在会话列表悬停显示删除按钮，并支持撤销。",
+      "description": "在侧栏悬停会话时显示删除按钮。",
       "surfaces": [
         "codex"
       ],
       "titleEn": "Session deletion",
-      "descriptionEn": "Show a delete button on hover in the session list, with undo support."
+      "descriptionEn": "Show a delete button on hover in the sidebar."
+    },
+    {
+      "key": "codexAppSessionDeleteNative",
+      "parent": "session-delete",
+      "group": "chat",
+      "control": "bool",
+      "title": "使用原生删除",
+      "description": "默认开启。永久删除本机会话、子代理会话和附属侧聊，无法撤销。关闭后仅删除所选会话，先备份，可撤销。",
+      "surfaces": ["codex"],
+      "titleEn": "Use native deletion",
+      "descriptionEn": "On by default. Permanently deletes the local chat, its subagent chats and attached side chats. Turn off to back up and delete only the selected chat, with undo."
     },
     {
       "key": "codexAppSessionDeleteSkipConfirm",
@@ -242,12 +253,12 @@
       "group": "chat",
       "control": "bool",
       "title": "删除会话时不再确认",
-      "description": "开启后删除本机会话不再弹出确认框，删除后仍可在提示里撤销。远端 / SSH 会话无法撤销，仍会要求确认。",
+      "description": "仅在本机备份删除时跳过确认。原生删除和远程删除始终需要确认。",
       "surfaces": [
         "codex"
       ],
       "titleEn": "Delete sessions without confirmation",
-      "descriptionEn": "When on, deleting a local session skips the confirmation dialog; you can still undo from the notice. Remote / SSH sessions cannot be undone and still ask for confirmation."
+      "descriptionEn": "Skip confirmation only for local deletions with a backup. Native and remote deletions always require confirmation."
     },
     {
       "key": "codexAppSideChatSave",

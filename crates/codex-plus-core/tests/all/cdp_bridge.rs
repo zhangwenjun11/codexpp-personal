@@ -2386,7 +2386,7 @@ fn injection_script_defers_backend_mapped_toggles_until_settings_load() {
         .contains("codexPlusBackendMappedSettings.has(key) && !codexPlusBackendSettingsLoaded"));
     assert!(script.contains("button.dataset.pending = String(waitsForBackend)"));
     assert!(script.contains(
-        "button.disabled = waitsForBackend || button.dataset.relayUnneeded === \"true\""
+        "button.disabled = waitsForBackend || requiresConfirm || button.dataset.relayUnneeded === \"true\""
     ));
     assert!(script.contains("toggle.disabled || toggle.dataset.pending === \"true\""));
 }

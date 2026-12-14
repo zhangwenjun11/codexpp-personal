@@ -1601,6 +1601,8 @@
     "远程控制": "Remote Control",
     "远程控制操作失败": "Remote Control action failed",
     "远端任务及子任务已永久删除，无法撤销": "Remote task and subtasks were permanently deleted and cannot be undone.",
+    "会话已永久删除，无法撤销": "Chat permanently deleted. This cannot be undone.",
+    "原生删除结果未确认，请刷新会话列表后再检查": "Deletion could not be confirmed. Refresh the chat list to check.",
     "远端删除结果未确认，未进行本地回退；请先刷新远端状态再决定是否重试": "Remote deletion result is unconfirmed; skipped local fallback. Refresh remote status before retrying.",
     "连接": "Connect",
     "连接器工具返回结果直接透传给模型，减少二次包装。": "Pass Connector tool outputs directly to the model with minimal re-wrapping.",
@@ -2485,6 +2487,10 @@
     [
       "^删除“(.+)”？这将永久删除远端任务及其子任务，无法撤销。$",
       "Delete \"$1\"? This will permanently delete the remote task and its subtasks and cannot be undone."
+    ],
+    [
+      "^删除“(.+)”？这将永久删除该会话、子代理会话和附属侧聊，不备份，无法撤销。$",
+      "Delete \"$1\"? This permanently deletes the chat, its subagent chats and attached side chats without a backup. This cannot be undone."
     ],
     [
       "^删除“(.+)”？$",

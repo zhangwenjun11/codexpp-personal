@@ -882,23 +882,34 @@
     return snake || camel;
   }
 
-  async function deleteRemoteSession(ref) {
+  async function deleteNativeSession(ref, local = false) {
     const failed = (message) => ({ status: "failed", session_id: ref.session_id, message, undo_token: null, backup_path: null });
-    if (!ref.host_id || ref.host_id === "local" || !normalizedCodexThreadUuid(ref.session_id)) {
-      return failed("无法安全确定远端会话归属，未进行本地删除");
+    const threadId = normalizedCodexThreadUuid(ref.session_id);
+    if (!ref.host_id || (ref.host_id === "local") !== local || !threadId) {
+      return failed("无法确定会话主机归属，未删除");
     }
     try {
       let client = null;
-      try { client = await discoverNativeHostClient(ref); } catch {}
-      client = client || nativeHostClient(ref.host_id);
+      if (local) {
+        try { client = await codexPlusAppServerClient("local"); } catch {}
+      } else {
+        try { client = await discoverNativeHostClient(ref); } catch {}
+        client = client || nativeHostClient(ref.host_id);
+      }
+      if (client?.disposed === true || (typeof client?.hostId === "string" && client.hostId !== ref.host_id)) client = null;
       if (!client) return failed("当前未找到对应主机的原生删除客户端；请使用 Codex 原生删除，未进行本地回退");
-      const result = await client.sendRequest("thread/delete", { threadId: ref.session_id });
+      const result = await client.sendRequest("thread/delete", { threadId });
       if (result?.error || result?.status === "failed") throw new Error("native deletion failed");
       // 原生 thread/deleted 通知由同 host manager 清理缓存；这里不碰本地库或伪造 undo。
-      return { status: "server_deleted", session_id: ref.session_id, message: "远端任务及子任务已永久删除，无法撤销", undo_token: null, backup_path: null };
+      const message = local ? "会话已永久删除，无法撤销" : "远端任务及子任务已永久删除，无法撤销";
+      return { status: "server_deleted", session_id: ref.session_id, message, undo_token: null, backup_path: null };
     } catch {
-      return failed("远端删除结果未确认，未进行本地回退；请先刷新远端状态再决定是否重试");
+      return failed(local ? "原生删除结果未确认，请刷新会话列表后再检查" : "远端删除结果未确认，未进行本地回退；请先刷新远端状态再决定是否重试");
     }
+  }
+
+  function deleteRemoteSession(ref) {
+    return deleteNativeSession(ref);
   }
 
   if (window.__CODEX_PLUS_TEST_SESSION_REF__) {

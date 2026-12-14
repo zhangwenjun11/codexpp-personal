@@ -2726,10 +2726,13 @@ export const EN_PLAIN: Record<string, string> = {
   "包含上下文大小与压缩阈值；留空即沿用全局默认值。":
     "Covers context size and compaction threshold; leave blank to keep the global defaults.",
   "图片": "Image",
-  "在会话列表悬停显示删除按钮，并支持撤销。": "Show a delete button on hover in the session list, with undo support.",
+  "在侧栏悬停会话时显示删除按钮。": "Show a delete button on hover in the sidebar.",
+  "使用原生删除": "Use native deletion",
+  "默认开启。永久删除本机会话、子代理会话和附属侧聊，无法撤销。关闭后仅删除所选会话，先备份，可撤销。":
+    "On by default. Permanently deletes the local chat, its subagent chats and attached side chats. Turn off to back up and delete only the selected chat, with undo.",
   "删除会话时不再确认": "Delete sessions without confirmation",
-  "开启后删除本机会话不再弹出确认框，删除后仍可在提示里撤销。远端 / SSH 会话无法撤销，仍会要求确认。":
-    "When on, deleting a local session skips the confirmation dialog; you can still undo from the notice. Remote / SSH sessions cannot be undone and still ask for confirmation.",
+  "仅在本机备份删除时跳过确认。原生删除和远程删除始终需要确认。":
+    "Skip confirmation only for local deletions with a backup. Native and remote deletions always require confirmation.",
   "在会话列表显示导出按钮，导出带时间戳的 Markdown。": "Show an export button in the session list to export timestamped Markdown.",
   "在侧边栏会话标题前显示短 ID 和 UUIDv7 创建时间，方便定位历史会话。":
     "Show a short ID and UUIDv7 creation time before session titles in the sidebar to help locate past sessions.",
