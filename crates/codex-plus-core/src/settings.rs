@@ -1460,7 +1460,7 @@ pub struct BackendSettings {
     pub codex_app_model_whitelist_unlock: bool,
     #[serde(rename = "codexAppSessionDelete", default = "default_true")]
     pub codex_app_session_delete: bool,
-    /// 仅影响侧栏本机会话。原生永久删除始终要求确认。
+    /// 侧栏与管理器共用的本机会话手动删除模式。原生永久删除始终要求确认。
     #[serde(rename = "codexAppSessionDeleteNative", default = "default_true")]
     pub codex_app_session_delete_native: bool,
     /// 快速删除（#48）仅适用于本机备份删除。

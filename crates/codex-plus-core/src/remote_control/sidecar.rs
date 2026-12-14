@@ -1,5 +1,5 @@
 //! 侧车 app-server：和桌面共用 CODEX_HOME。两种用法：
-//! - 只读：会话列表、历史、建会话（不发起推理）；
+//! - 会话管理：会话列表、历史、建会话和管理器本机原生删除（不发起推理）；
 //! - 后台执行（[`super::headless`]）：`thread/resume` + `turn/start` 自己跑一轮，审批经 [`Sidecar::events`]
 //!   交给调用方，回答用 [`Sidecar::respond_server_request`]。
 //!
@@ -161,6 +161,19 @@ impl Sidecar {
             params["cursor"] = json!(cursor);
         }
         self.call("thread/list", params).await
+    }
+
+    /// 只接受明确的会话 ID，不按标题查找，不尝试恢复或占用会话写锁。
+    pub async fn delete_thread(&self, thread_id: &str) -> anyhow::Result<()> {
+        let id = uuid::Uuid::parse_str(thread_id).context("会话 ID 无效")?;
+        if id.to_string() != thread_id {
+            bail!("会话 ID 格式不正确");
+        }
+        let result = self.call("thread/delete", json!({ "threadId": thread_id })).await?;
+        if !result.is_object() || result.get("error").is_some() || result["status"] == "failed" {
+            bail!("未收到原生删除成功响应");
+        }
+        Ok(())
     }
 
     pub async fn read_thread(&self, thread_id: &str) -> anyhow::Result<Value> {

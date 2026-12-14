@@ -242,10 +242,10 @@
       "group": "chat",
       "control": "bool",
       "title": "使用原生删除",
-      "description": "默认开启。永久删除本机会话、子代理会话和附属侧聊，无法撤销。关闭后仅删除所选会话，先备份，可撤销。",
+      "description": "侧栏和管理器共用，默认开启。永久删除所选本机会话、子代理会话和附属侧聊，无法撤销。关闭后仅删除所选会话，先备份，可撤销。",
       "surfaces": ["codex"],
       "titleEn": "Use native deletion",
-      "descriptionEn": "On by default. Permanently deletes the local chat, its subagent chats and attached side chats. Turn off to back up and delete only the selected chat, with undo."
+      "descriptionEn": "On by default in the sidebar and manager. Permanently deletes selected local chats, their subagent chats and attached side chats. Turn off to back up and delete only the selected chats, with undo."
     },
     {
       "key": "codexAppSessionDeleteSkipConfirm",

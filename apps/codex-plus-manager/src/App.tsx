@@ -15,7 +15,7 @@ import { AppDialogHost, appConfirm } from "./app-dialog";
 import type { Prepared as PreparedCommunityExtension } from "./CommunityExtensionsPanel";
 import { GatewayNavContext, getGatewayState, publishGatewayPayload, subscribeGatewayState } from "./gateway-store";
 import { CommandPalette, type PaletteCommand } from "./CommandPalette";
-import { SessionsView, sessionDeleteSucceeded } from "./AgentSessions";
+import { SessionsView, confirmCodexSessionDelete, sessionDeleteSucceeded } from "./AgentSessions";
 import { draftFromBinding, bindingFromDraft, maskAccountName, validateDraft, type GatewayPayload, type GatewayResult } from "./gateway-model";
 import type { NativeAuthResult } from "./native-auth-model";
 import { SessionAgentTabs, type SessionTab } from "./SessionAgentTabs";
@@ -1155,8 +1155,9 @@ export function App() {
   };
 
 
-  const requestDeleteLocalSession = (session: LocalSession) =>
+  const requestDeleteLocalSession = (session: LocalSession, native: boolean) =>
     call<DeleteLocalSessionResult>("delete_local_session", {
+      native,
       request: { sessionId: session.id, title: session.title, dbPath: session.dbPath },
     });
 
@@ -1278,18 +1279,14 @@ export function App() {
 
   const deleteLocalSession = async (session: LocalSession) => {
     const title = session.title || session.id;
-    const confirmed = await appConfirm(tf("删除会话“{0}”？此操作会删除本地数据库记录和 rollout 文件，并创建备份。", [title]), {
-      title: t("删除会话"),
-      confirmText: t("删除"),
-      danger: true,
-    });
-    if (!confirmed) return false;
-    const result = await run(() => requestDeleteLocalSession(session));
+    const native = await confirmCodexSessionDelete(title);
+    if (native === null) return false;
+    const result = await run(() => requestDeleteLocalSession(session, native));
     const deleted = !!result && sessionDeleteSucceeded(result.status);
     if (result) {
       const refreshed = await refreshLocalSessions(true, localSessions?.offset ?? 0);
       const error = refreshed && !isSuccessStatus(refreshed.status) ? refreshed.message : "";
-      showNotice(t("会话删除"), error ? `${result.message}\n${error}` : result.message, deleted && !error ? "ok" : "failed", undoDeleteAction(result.undo_token));
+      showNotice(t("会话删除"), error ? `${result.message}\n${error}` : result.message, deleted && !error ? "ok" : "failed", native ? undefined : undoDeleteAction(result.undo_token));
     }
     return deleted;
   };
@@ -1305,21 +1302,18 @@ export function App() {
       .map((session) => `- ${truncateSessionDeletePreview(session.title || session.id)}`)
       .join("\n");
     const extraCount = uniqueSessions.length > 6 ? tf("\n...以及另外 {0} 个会话", [uniqueSessions.length - 6]) : "";
-    const confirmed = await appConfirm(
-      tf("删除选中的 {0} 个会话？此操作会删除本地数据库记录和 rollout 文件，并为每个会话创建备份。\n\n{1}{2}", [uniqueSessions.length, preview, extraCount]),
-      { title: t("批量删除会话"), confirmText: t("删除"), danger: true },
-    );
-    if (!confirmed) return false;
-    // 一次调用在后台逐个删除，不会每删一个就往返一次、卡住窗口；所有备份合成一个撤销 token。
+    const native = await confirmCodexSessionDelete({ count: uniqueSessions.length, preview, extraCount });
+    if (native === null) return false;
     const result = await run(() => call<DeleteLocalSessionsResult>("delete_local_sessions", {
+      native,
       request: { sessions: uniqueSessions.map((session) => ({ sessionId: session.id, title: session.title, dbPath: session.dbPath })) },
     }));
     const refreshed = await refreshLocalSessions(true, localSessions?.offset ?? 0);
     if (result) {
       const error = refreshed && !isSuccessStatus(refreshed.status) ? refreshed.message : "";
-      showNotice(t("批量删除会话"), error ? `${result.message}\n${error}` : result.message, error ? "failed" : result.status, undoDeleteAction(result.undoToken));
+      showNotice(t("批量删除会话"), error ? `${result.message}\n${error}` : result.message, error ? "failed" : result.status, native ? undefined : undoDeleteAction(result.undoToken));
     }
-    return true;
+    return !!result && result.succeeded > 0;
   };
 
   const archiveLocalSessions = async (sessions: LocalSession[], archived = true) => {

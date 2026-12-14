@@ -368,7 +368,7 @@ export function ProjectSessionPage({
       <Button className="cx-secondary" disabled={!selectedRows.length} onClick={() => void moveSelected()} title={t("把选中会话的工作目录改到另一个文件夹；会先列出受影响的会话，确认后才执行。")}><FolderInput size={14} aria-hidden="true" />{t("移动已选…")}</Button>
       {archiveView !== "archived" ? <Button className="cx-secondary" disabled={!selectedRows.length} onClick={() => void archiveSelected(true)}><Archive size={14} aria-hidden="true" />{t("归档已选")}</Button> : null}
       {archiveView !== "active" ? <Button className="cx-secondary" disabled={!selectedRows.length} onClick={() => void archiveSelected(false)}><ArchiveRestore size={14} aria-hidden="true" />{t("取消归档已选")}</Button> : null}
-      <Button className="cx-secondary" danger disabled={!selectedRows.length} onClick={() => void deleteSelected()} title={t("删除会创建本地备份；如果 Codex App 正在使用该会话，建议先关闭对应会话窗口再操作。")}><Trash2 size={14} aria-hidden="true" />{tf("删除已选 ({0})", [selectedRows.length])}</Button>
+      <Button className="cx-secondary" danger disabled={!selectedRows.length} onClick={() => void deleteSelected()} title={t("删除已选")}><Trash2 size={14} aria-hidden="true" />{tf("删除已选 ({0})", [selectedRows.length])}</Button>
     </div> : null}
     {sourceNotice ? <CxBanner tone={sourceNotice.empty ? "info" : "warn"} title={sourceNotice.empty ? t("此来源组没有匹配的会话") : t("未能完整读取来源组，保留原有选择")} detail={sourceNotice.detail} /> : null}
     {sessions?.status && sessions.status !== "ok" && sessions.message ? <CxBanner tone="warn" title={t("部分会话读取失败")} detail={t(sessions.message)} /> : null}

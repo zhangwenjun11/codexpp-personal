@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use codex_plus_core::models::{DeleteResult, SessionRef};
 use codex_plus_core::relay_environment::RelayEnvironmentReport;
+use codex_plus_core::remote_control::sidecar::{Sidecar, resolve_codex_cli};
 use codex_plus_core::script_market::{self, MarketScript, ScriptMarketManifest};
 use codex_plus_core::session_retention::SessionRetentionPolicy;
 use codex_plus_core::session_sources::{
@@ -6954,13 +6955,45 @@ pub(super) fn undo_session_retention_with_store(
     }
 }
 
-/// 删除一个 Codex 会话（先备份，结果里带撤销用的 token）。在后台线程执行，不卡界面。
+/// 弹窗前读最新设置，避免管理器缓存落后于 Codex 侧栏的开关。
+#[tauri::command(async)]
+pub fn session_delete_native() -> Result<bool, String> {
+    SettingsStore::default().load()
+        .map(|settings| settings.codex_app_session_delete_native)
+        .map_err(|_| "读取会话删除设置失败，未删除。".to_string())
+}
+
+/// 每次操作只选一次模式。确认期间开关变化时中止，原生调用失败也不回退到本地库。
+fn session_delete_client(
+    store: &SettingsStore,
+    native: bool,
+) -> Result<Option<Arc<Sidecar>>, &'static str> {
+    let settings = store.load().map_err(|_| "读取会话删除设置失败，未删除。")?;
+    if settings.codex_app_session_delete_native != native {
+        return Err("删除模式已变化，请重新确认。");
+    }
+    if !native {
+        return Ok(None);
+    }
+    let app = codex_plus_core::app_paths::resolve_codex_app_dir_with_saved(
+        None, Some(&settings.codex_app_path),
+    );
+    let cli = resolve_codex_cli(app.as_deref()).ok_or("未找到桌面版 Codex CLI，未删除。")?;
+    let home = codex_plus_core::codex_sqlite::default_codex_home_dir();
+    tauri::async_runtime::block_on(Sidecar::start(&cli, &home))
+        .map(Some)
+        .map_err(|_| "无法连接 Codex 原生会话服务，未删除。")
+}
+
 #[tauri::command]
 pub async fn delete_local_session(
     request: DeleteLocalSessionRequest,
+    native: bool,
 ) -> CommandResult<DeleteResult> {
     let session_id = request.session_id.clone();
-    match tauri::async_runtime::spawn_blocking(move || delete_local_session_blocking(request)).await
+    match tauri::async_runtime::spawn_blocking(move || {
+        delete_local_session_blocking(request, native, &SettingsStore::default())
+    }).await
     {
         Ok(result) => result,
         Err(error) => failed_delete_result(
@@ -6988,12 +7021,15 @@ fn failed_delete_result(
     )
 }
 
-/// 一次删除多个 Codex 会话：逐个删除并备份，汇总成一条结果；所有备份合成一个撤销 token。
+/// 一批会话共用同一个原生连接或备份模式；仅备份模式合成撤销 token。
 #[tauri::command]
 pub async fn delete_local_sessions(
     request: DeleteLocalSessionsRequest,
+    native: bool,
 ) -> CommandResult<DeleteLocalSessionsPayload> {
-    match tauri::async_runtime::spawn_blocking(move || delete_local_sessions_blocking(request))
+    match tauri::async_runtime::spawn_blocking(move || {
+        delete_local_sessions_blocking(request, native, &SettingsStore::default())
+    })
         .await
     {
         Ok(result) => result,
@@ -7011,20 +7047,22 @@ pub async fn delete_local_sessions(
 
 fn delete_local_sessions_blocking(
     request: DeleteLocalSessionsRequest,
+    native: bool,
+    store: &SettingsStore,
 ) -> CommandResult<DeleteLocalSessionsPayload> {
+    let refused = |message: &str| failed(message, DeleteLocalSessionsPayload {
+        results: Vec::new(),
+        succeeded: 0,
+        failed: request.sessions.len(),
+        undo_token: None,
+    });
     let _mutation = match session_retention::lock_session_mutation() {
         Ok(guard) => guard,
-        Err(message) => {
-            return failed(
-                message,
-                DeleteLocalSessionsPayload {
-                    results: Vec::new(),
-                    succeeded: 0,
-                    failed: 0,
-                    undo_token: None,
-                },
-            );
-        }
+        Err(message) => return refused(message),
+    };
+    let client = match session_delete_client(store, native) {
+        Ok(client) => client,
+        Err(message) => return refused(message),
     };
     let mut seen = std::collections::HashSet::new();
     let mut results = Vec::new();
@@ -7038,7 +7076,7 @@ fn delete_local_sessions_blocking(
         } else {
             session.title.clone()
         };
-        let result = delete_local_session_under_guard(session);
+        let result = delete_local_session_under_guard(session, client.as_deref());
         if let Some(token) = result.payload.undo_token.as_deref() {
             tokens.extend(
                 serde_json::from_str::<Vec<String>>(token)
@@ -7151,16 +7189,25 @@ fn undo_delete_local_sessions_blocking(token: &str) -> CommandResult<DeleteResul
     }
 }
 
-fn delete_local_session_blocking(request: DeleteLocalSessionRequest) -> CommandResult<DeleteResult> {
+fn delete_local_session_blocking(
+    request: DeleteLocalSessionRequest,
+    native: bool,
+    store: &SettingsStore,
+) -> CommandResult<DeleteResult> {
     let _mutation = match session_retention::lock_session_mutation() {
         Ok(guard) => guard,
         Err(message) => return failed_delete_result(message.into(), request.session_id, None),
     };
-    delete_local_session_under_guard(request)
+    let client = match session_delete_client(store, native) {
+        Ok(client) => client,
+        Err(message) => return failed_delete_result(message.into(), request.session_id, None),
+    };
+    delete_local_session_under_guard(request, client.as_deref())
 }
 
 fn delete_local_session_under_guard(
     request: DeleteLocalSessionRequest,
+    client: Option<&Sidecar>,
 ) -> CommandResult<DeleteResult> {
     let session_id = request.session_id.trim();
     if session_id.is_empty() {
@@ -7174,6 +7221,23 @@ fn delete_local_session_under_guard(
                 backup_path: None,
             },
         );
+    }
+    if let Some(client) = client {
+        if tauri::async_runtime::block_on(client.delete_thread(session_id)).is_err() {
+            return failed_delete_result(
+                "原生删除未确认成功，请刷新会话列表后检查。".into(),
+                session_id.to_string(),
+                None,
+            );
+        }
+        let message = "会话已永久删除，无法撤销。";
+        return ok(message, DeleteResult {
+            status: codex_plus_core::models::DeleteStatus::ServerDeleted,
+            session_id: session_id.to_string(),
+            message: message.into(),
+            undo_token: None,
+            backup_path: None,
+        });
     }
     let session = SessionRef {
         session_id: session_id.to_string(),
@@ -15236,6 +15300,95 @@ base_url = "https://example.invalid/v1"
         }
     }
 
+    fn backup_delete_store(root: &Path) -> SettingsStore {
+        let store = SettingsStore::new(root.join("delete-settings.json"));
+        store.update(json!({ "codexAppSessionDeleteNative": false })).unwrap();
+        store
+    }
+
+    #[test]
+    fn delete_local_session_refuses_stale_confirmation_in_both_modes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = backup_delete_store(tmp.path());
+        let row = DeleteLocalSessionRequest {
+            session_id: "11111111-1111-4111-8111-111111111111".into(),
+            title: "Test".into(),
+            db_path: None,
+        };
+        for native in [true, false] {
+            store.update(json!({ "codexAppSessionDeleteNative": !native })).unwrap();
+            let one = delete_local_session_blocking(row.clone(), native, &store);
+            assert_eq!(one.status, "failed");
+            assert!(one.message.contains("模式已变化"));
+            assert!(one.payload.undo_token.is_none());
+            let many = delete_local_sessions_blocking(
+                DeleteLocalSessionsRequest { sessions: vec![row.clone()] }, native, &store,
+            );
+            assert_eq!(many.status, "failed");
+            assert_eq!(many.payload.failed, 1);
+            assert!(many.message.contains("模式已变化"));
+            assert!(many.payload.undo_token.is_none());
+        }
+    }
+
+    #[test]
+    #[ignore = "仅在指定桌面应用的临时测试目录中运行"]
+    fn delete_local_session_native_uses_only_the_test_home() {
+        let _guard = lock_codex_home_for_test();
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        assert!(codex_plus_core::test_sandbox::active_home().is_some());
+        assert!(std::env::var_os("CODEX_SQLITE_HOME").is_none());
+        let app = PathBuf::from(std::env::var_os("CODEX_TEST_DESKTOP_APP").unwrap());
+        let cli = resolve_codex_cli(Some(&app)).unwrap();
+        let store = SettingsStore::new(home.join("delete-settings.json"));
+        store.update(json!({ "codexAppPath": app })).unwrap();
+        struct RestoreHome(Option<std::ffi::OsString>);
+        impl Drop for RestoreHome {
+            fn drop(&mut self) {
+                restore_codex_home(self.0.take());
+            }
+        }
+        let _restore = RestoreHome(std::env::var_os("CODEX_HOME"));
+        unsafe { std::env::set_var("CODEX_HOME", &home) };
+        assert_eq!(codex_plus_core::codex_sqlite::default_codex_home_dir(), home);
+        let client = tauri::async_runtime::block_on(Sidecar::start(&cli, &home)).unwrap();
+        let create = |title| {
+            tauri::async_runtime::block_on(client.create_thread(home.to_str(), None, title)).unwrap()
+        };
+        let single = create("Single");
+        let active = create("Active");
+        let archived = create("Archived");
+        let keep = create("Keep");
+        tauri::async_runtime::block_on(client.call("thread/archive", json!({ "threadId": archived }))).unwrap();
+        drop(client);
+        let row = |id: &str| DeleteLocalSessionRequest {
+            session_id: id.to_string(),
+            title: String::new(),
+            db_path: None,
+        };
+        let deleted = delete_local_session_blocking(row(&single), true, &store);
+        assert_eq!(deleted.status, "ok", "{}", deleted.message);
+        assert_eq!(deleted.payload.status, codex_plus_core::models::DeleteStatus::ServerDeleted);
+        assert!(deleted.payload.undo_token.is_none());
+        assert!(deleted.payload.backup_path.is_none());
+        let batch = delete_local_sessions_blocking(
+            DeleteLocalSessionsRequest {
+                sessions: vec![row(&active), row("not-a-thread"), row(&active), row(&archived)],
+            },
+            true,
+            &store,
+        );
+        assert_eq!(batch.payload.succeeded, 2, "{}", batch.message);
+        assert_eq!(batch.payload.failed, 1);
+        assert!(batch.payload.undo_token.is_none());
+        let reader = tauri::async_runtime::block_on(Sidecar::start(&cli, &home)).unwrap();
+        for id in [single, active, archived] {
+            assert!(tauri::async_runtime::block_on(reader.read_thread(&id)).is_err());
+        }
+        assert!(tauri::async_runtime::block_on(reader.read_thread(&keep)).is_ok());
+    }
+
     #[test]
     fn delete_local_session_falls_back_when_requested_db_no_longer_contains_thread() {
         let _codex_home_guard = lock_codex_home_for_test();
@@ -15278,7 +15431,7 @@ base_url = "https://example.invalid/v1"
             session_id: "t1".to_string(),
             title: "Active Thread".to_string(),
             db_path: Some(stale_db.to_string_lossy().to_string()),
-        });
+        }, false, &backup_delete_store(temp.path()));
         unsafe {
             if let Some(value) = previous_codex_home {
                 std::env::set_var("CODEX_HOME", value);
@@ -15936,7 +16089,7 @@ base_url = "https://example.invalid/v1"
             session_id: "t1".to_string(),
             title: "Legacy Copy".to_string(),
             db_path: Some(legacy_db.to_string_lossy().to_string()),
-        });
+        }, false, &backup_delete_store(temp.path()));
         restore_codex_home(previous_codex_home);
 
         assert_eq!(result.status, "ok");
@@ -15973,7 +16126,7 @@ base_url = "https://example.invalid/v1"
         };
         let deleted = delete_local_sessions_blocking(DeleteLocalSessionsRequest {
             sessions: vec![request("b1"), request("b2"), request("b1"), request("missing")],
-        });
+        }, false, &backup_delete_store(temp.path()));
         let after_delete = (thread_count(&db, "b1"), thread_count(&db, "b2"));
         let undone = deleted
             .payload

@@ -846,6 +846,8 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
     case "fetch_relay_profile_models":
       // 「从上游获取」先列出来勾选：演示上游比列表多几个模型。
       return ok({ models: ["deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4.1-flash", "deepseek-reasoner", "deepseek-chat"] }) as T;
+    case "session_delete_native":
+      return demoSettings.codexAppSessionDeleteNative as T;
     case "load_settings":
     case "save_settings":
     case "reset_settings":

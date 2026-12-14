@@ -13,7 +13,7 @@
 |---|---|---|
 | 自动修复开关、管理器手动恢复连接 | `c7161f59` | 默认保持自动修复；可关闭；手动只尝试一次，不重启 Codex；含启动降级/退出/并发保护及测试 |
 | 通用 Release 升级和 DMG 交付 skill | 仓库 `.agents/skills/codex-release-dmg/` | 查询候选、确认版本、合入上游且保留全部定制、测试打包、更新常用分支、输出链接 |
-| 侧栏删除模式 | `codexAppSessionDeleteNative` | Codex++ 设置 → 会话 → 会话删除 → 使用原生删除。默认开启，永久删除始终确认，失败不回退。关闭后沿用本机备份、撤销与快速删除。管理器批量删除和远端行为不变。回归见 `session-delete-runtime.test.ts` 与 `settings.rs`。 |
+| 会话删除模式 | `codexAppSessionDeleteNative` | Codex++ 设置 → 会话 → 会话删除 → 使用原生删除。侧栏、管理器 Codex 页签单删和批删、「全部」里的 Codex 会话共用。默认用 `thread/delete`，永久删除始终确认，失败不回退。关闭后保留备份和撤销，免确认只适用于侧栏。自动清理和远端行为不变。回归见 `session-delete-runtime.test.ts`、`session-management.test.ts` 与 `commands.rs`。 |
 
 此表用于回归检查，不是 cherry-pick 白名单。新定制完成时补充名称、提交、入口和验证；即使表漏写，也要核对实际分支历史，不得丢弃已提交代码。
 

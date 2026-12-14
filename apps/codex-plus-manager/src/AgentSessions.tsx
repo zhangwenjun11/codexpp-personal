@@ -1,13 +1,13 @@
 /**
  * 会话：Codex、Claude Code（含 Claude Desktop 里的）、Grok 的本地会话放在一起，可以复制恢复命令或删除。
  * 只读当前页签要看的 Agent，切到别的页签时才去读它的会话；读过的留在内存里，回来不用重读。
- * 删除前确认；Codex 会话走它自己的删除（带备份，可以撤销），Claude Code / Grok 的会话移进废纸篓，可以找回。
+ * 删除前确认；Codex 会话与侧栏共用删除模式，Claude Code / Grok 的会话移进废纸篓，可以找回。
  * Claude Desktop 的会话由后端按 Desktop 的会话记录合并（标题、归档状态以 Desktop 为准），删除要求 Desktop 已退出。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw, TriangleAlert, Undo2, X } from "lucide-react";
-import { appConfirm } from "./app-dialog";
+import { appAlert, appConfirm } from "./app-dialog";
 import { t, tf } from "./i18n";
 import { agentName, shortPath, type AgentSessionView, type SessionAgent } from "./gateway-model";
 import { AgentIcon, type Notify } from "./gateway-ui";
@@ -19,6 +19,30 @@ import { filterVisibleSessionAgents } from "./sidebar-agents";
 
 type LocalSession = { id: string; title: string; cwd: string; updatedAtMs: number; archived?: boolean };
 type AgentList = { sessions: AgentSessionView[]; total: number };
+
+/** 返回用户确认的模式，取消或设置不可用时不提交请求。 */
+export async function confirmCodexSessionDelete(
+  selection: string | { count: number; preview: string; extraCount: string },
+): Promise<boolean | null> {
+  const native = await invoke<boolean>("session_delete_native").catch(() => null);
+  if (typeof native !== "boolean") {
+    await appAlert(t("读取会话删除设置失败，未删除。"), { title: t("删除失败") });
+    return null;
+  }
+  const message = typeof selection === "string"
+    ? native
+      ? tf("永久删除会话“{0}”及其子代理会话和附属侧聊？不会创建备份，无法撤销。", [selection])
+      : tf("删除会话“{0}”？此操作会删除本地数据库记录和 rollout 文件，并创建备份。", [selection])
+    : native
+      ? tf("永久删除选中的 {0} 个会话及其子代理会话和附属侧聊？不会创建备份，无法撤销。\n\n{1}{2}", [selection.count, selection.preview, selection.extraCount])
+      : tf("删除选中的 {0} 个会话？此操作会删除本地数据库记录和 rollout 文件，并为每个会话创建备份。\n\n{1}{2}", [selection.count, selection.preview, selection.extraCount]);
+  const confirmed = await appConfirm(message, {
+    title: typeof selection === "string" ? t("删除会话") : t("批量删除会话"),
+    confirmText: native ? t("永久删除") : t("删除"),
+    danger: true,
+  });
+  return confirmed ? native : null;
+}
 
 const SESSION_AGENTS: SessionAgent[] = ["codex", "claude", "grok"];
 /** 每个页签最多显示的会话数；Codex 的会话按页取（后端每页最多 100 条）。 */
@@ -143,28 +167,34 @@ export function SessionsView({ notify, agent: fixedAgent, hiddenAgents, showGrok
   };
   const remove = async (session: AgentSessionView) => {
     const title = session.title || t("（没有标题）");
-    const confirmed = await appConfirm(
-      session.agent === "codex"
-        ? tf("删除 Codex 会话「{0}」？删除前会自动备份。", [title])
-        : session.surface === "desktop"
+    let native = false;
+    if (session.agent === "codex") {
+      const mode = await confirmCodexSessionDelete(title);
+      if (mode === null) return;
+      native = mode;
+    } else {
+      const confirmed = await appConfirm(
+        session.surface === "desktop"
           ? tf("从 Claude Desktop 删除会话「{0}」？会话记录和对话文件会移到废纸篓。需要先退出 Claude Desktop。", [title])
           : tf("删除 {0} 会话「{1}」？会话文件会移到废纸篓，需要时可以找回。", [agentName(session.agent), title]),
-      { title: t("删除会话"), confirmText: t("删除"), danger: true },
-    );
-    if (!confirmed) return;
+        { title: t("删除会话"), confirmText: t("删除"), danger: true },
+      );
+      if (!confirmed) return;
+    }
     const key = `${session.agent}:${session.id}`;
     setDeleting(key);
     try {
       const result = session.agent === "codex"
-        ? await invoke<{ status: string; message: string; undo_token?: string | null }>("delete_local_session", { request: { sessionId: session.id, title: session.title } })
+        ? await invoke<{ status: string; message: string; undo_token?: string | null }>("delete_local_session", { native, request: { sessionId: session.id, title: session.title } })
         : await invoke<{ status: string; message: string; undo_token?: string | null }>("delete_agent_session", { agent: session.agent, id: session.id });
       // Codex 的删除结果里还有一层自己的 status（server_deleted / local_deleted），摊平后会盖掉外层的 ok。
       const done = sessionDeleteSucceeded(result.status);
       await notify(done ? t("会话已删除") : t("删除失败"), result.message, done ? "ok" : "failed");
       if (done) {
         forget(key);
-        setUndo(result.undo_token ? { title, token: result.undo_token } : null);
+        setUndo(!native && result.undo_token ? { title, token: result.undo_token } : null);
       }
+      if (native) await load(["codex"]);
     } catch (error) {
       await notify(t("删除失败"), String(error), "failed");
     } finally {

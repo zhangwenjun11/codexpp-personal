@@ -634,6 +634,7 @@ pub fn run() {
             commands::get_session_retention_status,
             commands::inspect_session_retention_undo,
             commands::undo_session_retention,
+            commands::session_delete_native,
             commands::delete_local_session,
             commands::delete_local_sessions,
             commands::undo_delete_local_sessions,

@@ -379,18 +379,24 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function manualDeleteFixture(result: object, confirmation: boolean | Promise<boolean> = true, refreshFails = false) {
+function manualDeleteFixture(result: object, confirmation: boolean | Promise<boolean> = true, refreshFails = false, native: boolean | null = false) {
   const app = parseTsx("App.tsx");
   const component = app.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "App")!;
   const handlers = ["requestDeleteLocalSession", "undoDeleteLocalSessions", "undoDeleteAction", "deleteLocalSession", "deleteLocalSessions"];
   const statements = component.body!.statements.filter((node) => ts.isVariableStatement(node) && node.declarationList.declarations.some((decl) => handlers.includes(decl.name.getText(app))));
   const helpers = [app, parseTsx("AgentSessions.tsx")].flatMap((file) => file.statements.filter(
-    (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && ["sessionDeleteSucceeded", "truncateSessionDeletePreview"].includes(node.name?.text ?? ""),
+    (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && ["sessionDeleteSucceeded", "truncateSessionDeletePreview", "confirmCodexSessionDelete"].includes(node.name?.text ?? ""),
   ).map((node) => node.getText(file).replace(/^export /, "")));
   const calls: { command: string; args: unknown }[] = [];
   const notices: { title: string; message: string; status: string; action?: { label: string; run: () => void } }[] = [];
   const confirmations: { message: string; danger: boolean }[] = [];
   const context = vm.createContext({
+    invoke: async (command: string) => {
+      assert.equal(command, "session_delete_native");
+      if (native === null) throw new Error("read failed");
+      return native;
+    },
+    appAlert: async (message: string, { title }: { title: string }) => notices.push({ title, message, status: "failed" }),
     appConfirm: async (message: string, { danger }: { danger: boolean }) => {
       confirmations.push({ message, danger });
       return confirmation;
@@ -424,6 +430,31 @@ function manualDeleteFixture(result: object, confirmation: boolean | Promise<boo
 }
 
 for (const mode of ["single", "batch"] as const) {
+  test(`manual ${mode} native deletion names related chats, requires confirmation and has no undo`, async () => {
+    const deletion = manualDeleteFixture({ status: mode === "single" ? "server_deleted" : "ok", message: "deleted", succeeded: 1, undo_token: "unexpected", undoToken: "unexpected" }, true, false, true);
+    const done = mode === "single" ? await deletion.deleteLocalSession(firstSourceRow) : await deletion.deleteLocalSessions([firstSourceRow, firstSourceRow]);
+    assert.equal(done, true);
+    assert.equal(deletion.confirmations.length, 1);
+    assert.match(deletion.confirmations[0].message, /永久删除.*子代理会话和附属侧聊.*无法撤销/);
+    assert.ok(deletion.confirmations[0].message.includes(firstSourceRow.title));
+    assert.equal(deletion.calls.length, 1);
+    const args = deletion.calls[0].args as { native: boolean; request: { sessions?: unknown[] } };
+    assert.equal(args.native, true);
+    if (mode === "batch") assert.equal(args.request.sessions?.length, 1);
+    assert.equal(deletion.notices[0].action, undefined);
+  });
+
+  test(`manual ${mode} refuses native cancellation or an unreadable mode`, async () => {
+    for (const native of [true, null]) {
+      const deletion = manualDeleteFixture({}, false, false, native);
+      const done = mode === "single" ? await deletion.deleteLocalSession(firstSourceRow) : await deletion.deleteLocalSessions([firstSourceRow]);
+      assert.equal(done, false);
+      assert.equal(deletion.confirmations.length, native ? 1 : 0);
+      assert.equal(deletion.calls.length, 0);
+      if (native === null) assert.equal(deletion.notices[0].status, "failed");
+    }
+  });
+
   test(`manual ${mode} keeps a working undo after refresh fails`, async () => {
     const deletion = manualDeleteFixture({ status: "failed", message: "partial", undo_token: "one", undoToken: "many" }, true, true);
     if (mode === "single") await deletion.deleteLocalSession(firstSourceRow);
@@ -461,6 +492,7 @@ test("manual batch confirmation and request use selected source rows, not the gr
   button(sourceHeaders(page.render())[0], "全选此来源组").props.onClick();
   await flushActions();
   button(page.render(), "删除已选 (2)").props.onClick();
+  await flushActions();
   assert.equal(deletion.confirmations.length, 1);
   assert.match(deletion.confirmations[0].message, /删除选中的 2 个会话/);
   assert.match(deletion.confirmations[0].message, /- first\n- Off-page session/);
@@ -468,7 +500,7 @@ test("manual batch confirmation and request use selected source rows, not the gr
   assert.deepEqual(deletion.notices, []);
   confirmation.resolve(true);
   await flushActions();
-  assert.deepEqual(deletion.calls, [{ command: "delete_local_sessions", args: { request: { sessions: [
+  assert.deepEqual(deletion.calls, [{ command: "delete_local_sessions", args: { native: false, request: { sessions: [
     { sessionId: firstSourceRow.id, title: firstSourceRow.title, dbPath: firstSourceRow.dbPath },
     { sessionId: offPage.id, title: offPage.title, dbPath: offPage.dbPath },
   ] } } }]);
@@ -488,7 +520,7 @@ for (const { scenario, status, noticeStatus, message, token, succeeded } of [
       : { status, message, succeeded, failed: 2 - succeeded, undoToken: paddedToken });
     if (succeeded === undefined) {
       assert.equal(await deletion.deleteLocalSession(firstSourceRow), noticeStatus === "ok");
-      assert.deepEqual(deletion.calls, [{ command: "delete_local_session", args: { request: {
+      assert.deepEqual(deletion.calls, [{ command: "delete_local_session", args: { native: false, request: {
         sessionId: firstSourceRow.id, title: firstSourceRow.title, dbPath: firstSourceRow.dbPath,
       } } }]);
     } else {
