@@ -38,6 +38,10 @@ pub const MCP_FLAG: &str = "--codex-plus-jiajia-mcp";
 pub const ENV_URL: &str = "CODEX_PLUS_JIAJIA_URL";
 pub const ENV_TOKEN: &str = "CODEX_PLUS_JIAJIA_TOKEN";
 pub const MCP_SERVER_ID: &str = "jiajia";
+/// 微信里发给加加时记的发送方（网页上显示「微信」）：微信桥和 `focus_thread` 工具都靠它认出「本人在微信里说的话」。
+pub const WEIXIN_SENDER: &str = "微信";
+/// `focus_thread` 发出的请求过了这么久还没被微信桥取走就作废（微信连接没开着）。
+pub const FOCUS_REQUEST_TTL_MS: i64 = 2 * 60 * 1000;
 
 /// 后台循环的节拍；看会话的间隔。
 const TICK: Duration = Duration::from_secs(2);
@@ -50,6 +54,14 @@ const WATCH_BATCH: usize = 12;
 const ROTATE_RATIO: f64 = 0.7;
 /// 推送给网页时带多少条最近的记录。
 const STATE_MESSAGES: usize = 80;
+
+/// 加加让微信进入专注的请求（`focus_thread` 工具发出，微信桥取走后切到这个会话）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FocusRequest {
+    pub thread_id: String,
+    pub title: String,
+    pub at: i64,
+}
 
 /// 交给加加的一条输入。
 #[derive(Debug, Clone)]
@@ -90,6 +102,9 @@ struct Watcher {
     primed: bool,
     last_ms: i64,
     pacer: Pacer,
+    chat_worker: Option<super::chat_notifications::Worker>,
+    chat_routes: super::chat_notifications::Routes,
+    chat_started: HashMap<super::chat_notifications::Provider, i64>,
 }
 
 pub struct Jiajia {
@@ -104,6 +119,10 @@ pub struct Jiajia {
     sender_role: Mutex<Role>,
     /// 加加用 read_thread 看过的每个会话的最后一轮：这一轮的跑完 / 出错不用再告诉它（它已经知道了）。
     seen_ends: Mutex<HashMap<String, String>>,
+    /// 最近一条用户消息是从哪儿来的（`by`）：`focus_thread` 只在用户是从微信说话时有效。
+    last_sender: Mutex<Option<String>>,
+    /// 等微信桥取走的「进入专注」请求。
+    focus_request: Mutex<Option<FocusRequest>>,
     changed: watch::Sender<u64>,
     tool_token: String,
     port: AtomicU16,
@@ -121,6 +140,8 @@ impl Jiajia {
             status: Mutex::new((false, None)),
             sender_role: Mutex::new(Role::Message),
             seen_ends: Mutex::new(HashMap::new()),
+            last_sender: Mutex::new(None),
+            focus_request: Mutex::new(None),
             changed: watch::channel(0).0,
             tool_token: super::generate_token(),
             port: AtomicU16::new(0),
@@ -160,6 +181,22 @@ impl Jiajia {
         *self.sender_role.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// 最近一条用户消息是不是本人从微信发的。
+    pub fn last_sender_is_weixin(&self) -> bool {
+        self.last_sender.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(WEIXIN_SENDER)
+    }
+
+    /// 微信桥取走「进入专注」请求（取一次就没了；过期的丢掉）。
+    pub fn take_focus_request(&self) -> Option<FocusRequest> {
+        let request = self.focus_request.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        (now_ms() - request.at <= FOCUS_REQUEST_TTL_MS).then_some(request)
+    }
+
+    fn request_focus(&self, thread_id: &str, title: &str) {
+        *self.focus_request.lock().unwrap_or_else(|e| e.into_inner()) = Some(FocusRequest { thread_id: thread_id.to_string(), title: title.to_string(), at: now_ms() });
+        self.touch();
+    }
+
     /// 加加读过这个会话：记下它看到的最后一轮。
     fn note_seen(&self, thread_id: &str, view: &Value) {
         if let Some(end) = events::snapshot(view).last_end {
@@ -175,6 +212,10 @@ impl Jiajia {
 
     /// 起后台循环（看会话、投递事件、回访）。重复调用无效。
     pub fn start(self: &Arc<Self>) {
+        self.start_with_lan_port(None);
+    }
+
+    pub(super) fn start_with_lan_port(self: &Arc<Self>, lan_port: Option<u16>) {
         if self.started.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -186,7 +227,7 @@ impl Jiajia {
                 if jiajia.service.upgrade().is_none() {
                     return;
                 }
-                jiajia.tick().await;
+                jiajia.tick(lan_port).await;
             }
         });
     }
@@ -233,6 +274,25 @@ impl Jiajia {
 
     pub fn page_before(&self, before: Option<u64>, limit: usize) -> Vec<ChatMessage> {
         self.store().page_before(before, limit.clamp(1, 200))
+    }
+
+    /// 聊天记录当前的位置：(变更序号, 最后一条的 id)。微信转发从这里开始，不重放旧记录。
+    pub fn cursor(&self) -> (u64, u64) {
+        let store = self.store();
+        (store.rev(), store.messages.back().map(|message| message.id).unwrap_or(0))
+    }
+
+    /// 第一次选过模型（没选过时 `send` 会拒绝）。
+    pub fn is_configured(&self) -> bool {
+        self.store().settings.configured
+    }
+
+    /// 在别处（微信）处理了审批卡片：标成已处理，网页上跟着灰掉。
+    pub fn resolve_card(&self, id: u64) {
+        let changed = self.store().update(id, |message| message.resolved = true);
+        if changed {
+            self.touch();
+        }
     }
 
     pub fn mark_read(&self, upto: u64) {
@@ -400,6 +460,7 @@ impl Jiajia {
             bail!("先选一个模型");
         }
         *self.sender_role.lock().unwrap_or_else(|e| e.into_inner()) = role;
+        *self.last_sender.lock().unwrap_or_else(|e| e.into_inner()) = by.clone();
         let id = self.store().push(ChatMessage {
             id: 0,
             at: 0,
@@ -659,8 +720,12 @@ impl Jiajia {
 
     // ---------- 后台：看会话、投递事件、回访 ----------
 
-    async fn tick(self: &Arc<Self>) {
-        if !self.store().settings.configured {
+    async fn tick(self: &Arc<Self>, lan_port: Option<u16>) {
+        let configured = self.store().settings.configured;
+        let routes = super::chat_notifications::routes();
+        if !configured && routes.is_empty() {
+            let mut watcher = self.watcher.lock().await;
+            watcher.chat_routes.clear();
             return;
         }
         let now = now_ms();
@@ -673,8 +738,9 @@ impl Jiajia {
             due
         };
         if due_watch {
-            let _ = self.watch_threads().await;
+            let _ = self.watch_threads(&routes, lan_port).await;
         }
+        if !configured { return; }
         self.fire_later(now);
         self.deliver_events(now).await;
         if !self.queue.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
@@ -733,7 +799,7 @@ impl Jiajia {
     }
 
     /// 看一眼最近有动静的会话，比对前后状态得出事件。
-    async fn watch_threads(self: &Arc<Self>) -> anyhow::Result<()> {
+    async fn watch_threads(self: &Arc<Self>, routes: &super::chat_notifications::Routes, lan_port: Option<u16>) -> anyhow::Result<()> {
         let service = self.service()?;
         let list = service.list_threads(None).await?;
         let threads = list.get("threads").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -758,7 +824,7 @@ impl Jiajia {
                 .iter()
                 .filter_map(|(id, updated)| {
                     let previous = watcher.tracked.get(id);
-                    let unchanged = previous.is_some_and(|tracked| tracked.updated_at == *updated && tracked.snapshot.phase == Phase::Idle);
+                    let unchanged = routes == &watcher.chat_routes && previous.is_some_and(|tracked| tracked.updated_at == *updated && tracked.snapshot.phase == Phase::Idle);
                     (!unchanged).then(|| (id.clone(), *updated, previous.map(|tracked| tracked.snapshot.clone())))
                 })
                 .collect();
@@ -770,9 +836,20 @@ impl Jiajia {
             viewed.push((id, updated, previous, events::snapshot(&view)));
         }
         let mut watcher = self.watcher.lock().await;
+        let fresh: super::chat_notifications::Routes = routes.iter().filter(|route| !watcher.chat_routes.contains(route)).cloned().collect();
+        for (provider, _) in &fresh {
+            watcher.chat_started.insert(*provider, now_secs);
+        }
+        watcher.chat_routes = routes.clone();
         let mut found: Vec<Event> = Vec::new();
         let mut settled: Vec<(String, Vec<String>)> = Vec::new();
         for (id, updated, previous, next) in viewed {
+            for route in routes {
+                let notices = super::chat_notifications::changes(&id, previous.as_ref(), &next,
+                    fresh.contains(route), primed && updated >= watcher.chat_started[&route.0]);
+                let worker = watcher.chat_worker.get_or_insert_with(|| super::chat_notifications::Worker::start(lan_port));
+                for event in &notices { worker.push(route, event); }
+            }
             let is_watched = watched.iter().any(|watched| watched == &id);
             let mut changes = events::transitions(&id, previous.as_ref(), &next, is_watched && primed);
             if !primed {
@@ -792,7 +869,7 @@ impl Jiajia {
         watcher.primed = true;
         let now = now_ms();
         let settings = self.store().settings.clone();
-        for event in found {
+        for event in found.into_iter().filter(|_| settings.configured) {
             let routed = self.route(&event, &settings, &watched, &mut watcher.pacer, now);
             self.store().record_event(store::EventRecord {
                 at: now,
@@ -892,7 +969,7 @@ impl Jiajia {
     }
 
     /// 某个会话当前的状态（工具列会话时用；没看过的返回 None）。
-    async fn known_phase(&self, thread_id: &str) -> Option<(Phase, Option<String>)> {
+    pub(crate) async fn known_phase(&self, thread_id: &str) -> Option<(Phase, Option<String>)> {
         let watcher = self.watcher.lock().await;
         watcher.tracked.get(thread_id).map(|tracked| (tracked.snapshot.phase, tracked.snapshot.last_end.as_ref().map(|end| end.status.clone())))
     }

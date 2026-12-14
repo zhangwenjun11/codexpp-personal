@@ -27,7 +27,7 @@ async fn gateway_ws_temporary_key_failover_preserves_sticky_key() {
         .unwrap()
         .key
         .clone();
-    key_pool::record_success(&key_a, Some("review-sticky-conversation"));
+    key_pool::record_success(&key_a, "", Some("review-sticky-conversation"));
     let held = key_pool::try_acquire(
         &key_a,
         KeyLimits {
@@ -147,6 +147,72 @@ async fn helper_ws_disconnect_flushes_pending_message() {
 }
 
 #[tokio::test]
+async fn ws_retains_observed_usage_when_terminal_delivery_fails() {
+    if isolated("lifecycle::ws_retains_observed_usage_when_terminal_delivery_fails").await {
+        return;
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay = profile(listener.local_addr().unwrap());
+    let fixture = Fixture::new(relay.clone());
+    fixture.gateway(relay);
+    let log_path = fixture.temp.path().join("requests.jsonl");
+    crate::request_log::set_request_log_path_for_tests(Some(log_path.clone()));
+    let upstream = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+        next(&mut ws).await;
+        let mut terminal = completed("resp_ws_observed", "");
+        terminal["response"]["usage"]["input_tokens_details"] = json!({"cached_tokens":2});
+        terminal["response"]["service_tier"] = json!("priority");
+        send(&mut ws, terminal).await;
+    });
+    let Opened { mut response, .. } = open_request(
+        String::new(),
+        create(""),
+        ClientHeaders::read("GET /gw/codex/v1/responses HTTP/1.1\r\nthread-id: ws-thread\r\n"),
+        "/gw/codex/v1/responses".into(),
+        crate::launcher::ProxyOpener::Gateway(crate::tools::ToolId::Codex),
+        Arc::new(Mutex::new(Registry::default())),
+    )
+    .await
+    .map_err(|error| error.message)
+    .unwrap();
+    let mut socket = response.ready.socket.take().unwrap();
+    send(&mut socket, create("")).await;
+    response.reservation.submitted = true;
+    let terminal = next(&mut socket).await;
+    let (local, peer) = tokio::io::duplex(1024);
+    drop(peer);
+    let mut downstream = WebSocketStream::from_raw_socket(local, Role::Server, None).await;
+    assert!(
+        forward_response_event(&mut downstream, "", &mut response, &terminal.to_string(), true)
+            .await
+            .is_err()
+    );
+    drop(response);
+    finish(upstream).await;
+    let rows = crate::request_log::read_request_logs_at(&log_path, 10).unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.thread_id.as_deref(), Some("ws-thread"));
+    assert_eq!(row.relay_id, "ws-test");
+    assert_eq!(row.upstream_model, "ws-model");
+    assert_eq!(row.stream_outcome.as_deref(), Some("disconnected"));
+    assert!(!row.success);
+    assert!(row.final_response_evidence.is_none() && row.final_response_id.is_none());
+    let usage = row
+        .usage
+        .as_ref()
+        .expect("observed usage must survive the failed write");
+    assert_eq!(
+        (usage.input_tokens, usage.cached_tokens, usage.output_tokens),
+        (3, 2, 1)
+    );
+    assert!(usage.cached_tokens_known);
+    assert_eq!(usage.service_tier.as_deref(), Some("priority"));
+}
+
+#[tokio::test]
 async fn helper_ws_connection_error_flushes_pending_named_message() {
     if isolated("lifecycle::helper_ws_connection_error_flushes_pending_named_message").await {
         return;
@@ -258,7 +324,8 @@ async fn changed_oauth_account_cannot_reuse_cached_continuation() {
     let error = continuation_after_auth_change(Some("account-a"), Some("account-b"))
         .await
         .unwrap_err();
-    assert!(error.is::<Unsupported>());
+    // 换了身份不能续接旧连接：要求客户端用完整上下文重来（标准错误码，Codex 会自动重发）。
+    assert!(error.is::<ContinuationLost>());
 }
 
 #[tokio::test]
@@ -266,7 +333,8 @@ async fn changed_api_key_cannot_reuse_cached_continuation() {
     let error = continuation_after_auth_change(None, None)
         .await
         .unwrap_err();
-    assert!(error.is::<Unsupported>());
+    // 换了身份不能续接旧连接：要求客户端用完整上下文重来（标准错误码，Codex 会自动重发）。
+    assert!(error.is::<ContinuationLost>());
 }
 
 #[tokio::test]
@@ -274,7 +342,8 @@ async fn unknown_oauth_account_keeps_credentials_in_connection_identity() {
     let error = continuation_after_auth_change(Some(""), Some(""))
         .await
         .unwrap_err();
-    assert!(error.is::<Unsupported>());
+    // 换了身份不能续接旧连接：要求客户端用完整上下文重来（标准错误码，Codex 会自动重发）。
+    assert!(error.is::<ContinuationLost>());
 }
 
 #[tokio::test]
@@ -295,7 +364,7 @@ async fn gateway_ws_temporary_member_failover_preserves_group_sticky() {
     relay_b["activeApiKeyId"] = json!("group-b-key");
     let _fixture = Fixture::new(relay_a.clone());
     let gateway: GatewaySettings = serde_json::from_value(json!({
-        "version":3,
+        "version":3,"responsesWebsocket":true,
         "bindings":{"codex":{"enabled":true,"model":"group/ws-sticky-group","token":"local-test"}},
         "providers":[{"relay":relay_a,"keyConcurrency":1},{"relay":relay_b,"keyConcurrency":1}],
         "groups":[{"id":"ws-sticky-group","name":"Sticky group","mode":"rotate","sticky":"session","members":[{"model":"ws-test/ws-model"},{"model":"group-b/ws-model"}]}],

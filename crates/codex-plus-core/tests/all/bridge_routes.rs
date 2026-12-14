@@ -16,6 +16,33 @@ use codex_plus_core::user_scripts::UserScriptManager;
 use serde_json::{Value, json};
 
 #[tokio::test]
+async fn proxy_status_bridge_uses_the_injected_helper_port() {
+    use codex_plus_core::diagnostic_log::set_diagnostic_log_path_for_tests;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let _state = crate::common::global_state_lock();
+    let temp = tempfile::tempdir().unwrap();
+    let helper = MockServer::start().await;
+    let expected = json!({
+        "status": "ok",
+        "requests": [{ "threadId": "test-thread", "phase": "generating" }]
+    });
+    Mock::given(method("POST"))
+        .and(path("/proxy-status"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&expected))
+        .expect(1)
+        .mount(&helper)
+        .await;
+
+    let ctx = test_context().with_helper_port(helper.address().port());
+    set_diagnostic_log_path_for_tests(Some(temp.path().join("codex-plus.log")));
+    let result = handle_bridge_request(ctx, "/proxy-status", json!({})).await;
+    set_diagnostic_log_path_for_tests(None);
+    assert_eq!(result, expected);
+}
+
+#[tokio::test]
 async fn thread_resume_metadata_requires_an_explicit_local_host_before_reading_storage() {
     for payload in [json!({"thread_id":"a"}), json!({"thread_id":"a","host_id":"remote"}),
         json!({"thread_id":"a","host_id":"local","hostId":"remote"})] {
@@ -36,6 +63,7 @@ async fn bridge_routes_cover_all_current_paths() {
         ("/settings/set", json!({"providerSyncEnabled": true})),
         ("/settings/catalog", json!({})),
         ("/settings/public", json!({})),
+        ("/provider-prices/public", json!({})),
         ("/model-catalog/public", json!({})),
         ("/user-scripts/list", json!({})),
         ("/user-scripts/set-enabled", json!({"enabled": false})),
@@ -88,6 +116,8 @@ async fn bridge_routes_cover_all_current_paths() {
             json!({"session_id": "s1", "title": "First", "host_id": "local"}),
         ),
         ("/undo", json!({"undo_token": "undo-1"})),
+        ("/session-index/repair", json!({})),
+        ("/session-index/report", json!({})),
         (
             "/export-markdown",
             json!({"session_id": "s1", "title": "First"}),
@@ -168,6 +198,52 @@ async fn reload_route_reports_unconfirmed_result() {
     codex_plus_core::diagnostic_log::set_diagnostic_log_path_for_tests(None);
     assert_eq!(result["status"], "unknown");
     assert!(result["message"].as_str().unwrap().contains("尚未确认"));
+}
+
+#[tokio::test]
+async fn provider_prices_public_route_reads_only_projected_gateway_prices() {
+    let _state = crate::common::IsolatedTestState::new();
+    let settings = Arc::new(FakeSettings::default());
+    let path = settings.gateway_store().path;
+    let ctx = BridgeContext::new(settings, Arc::new(FakeRuntime::default()), Arc::new(FakeData));
+    assert_eq!(
+        handle_bridge_request(ctx.clone(), "/provider-prices/public", json!({})).await,
+        json!({"providers": []})
+    );
+    assert!(!path.exists());
+
+    let fixture = json!({
+        "version": 4,
+        "providers": [
+            {
+                "enabled": false,
+                "relay": {"id":"stable-id","name":"Supplier","apiKey":"SECRET_KEY",
+                    "baseUrl":"https://SECRET_HOST","authContents":"SECRET_AUTH"},
+                "proxy":"SECRET_PROXY",
+                "futurePrivate":"SECRET_EXTRA",
+                "price":{"currency":"USD","input":1.0,"cachedInput":0.0,"output":3.0},
+                "modelPrices":{"Model[1M]":{"currency":"CNY","input":2.0,"cachedInput":0.1,"output":4.0}}
+            },
+            {"relay":{"id":"no-price","name":"No price"}}
+        ]
+    }).to_string();
+    std::fs::write(&path, &fixture).unwrap();
+    let result = handle_bridge_request(ctx.clone(), "/provider-prices/public", json!({"ignored": true})).await;
+    assert_eq!(result, json!({"providers": [
+        {"id":"stable-id","name":"Supplier",
+            "price":{"currency":"USD","input":1.0,"cachedInput":0.0,"output":3.0},
+            "modelPrices":{"Model[1M]":{"currency":"CNY","input":2.0,"cachedInput":0.1,"output":4.0}}},
+        {"id":"no-price","name":"No price","price":null,"modelPrices":{}}
+    ]}));
+    assert!(!result.to_string().contains("SECRET"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), fixture, "只读接口不能修改网关配置");
+
+    std::fs::write(&path, "{\"secret\":\"SECRET_CORRUPT\"").unwrap();
+    let failed = handle_bridge_request(ctx, "/provider-prices/public", json!({})).await;
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["message"], "无法读取供应商配置价");
+    assert!(!failed.to_string().contains("SECRET"));
+    assert!(!failed.to_string().contains("gateway.json"));
 }
 
 #[tokio::test]
@@ -726,6 +802,13 @@ async fn settings_catalog_route_returns_the_single_catalog_file() {
     let result = handle_bridge_request(test_context(), "/settings/catalog", json!({})).await;
     assert_eq!(result, enhancement_settings_catalog_file());
     assert!(result["items"].as_array().is_some_and(|items| !items.is_empty()));
+    let data_keys: Vec<&str> = result["dataSettings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|setting| setting["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(data_keys, ["sessionSourceRules", "sessionRetentionPolicies"]);
 }
 
 #[test]
@@ -767,6 +850,56 @@ fn settings_catalog_items_map_to_real_backend_settings() {
             }
             other => panic!("{key} 使用了未知控件类型 {other}"),
         }
+    }
+}
+
+#[test]
+fn settings_catalog_data_settings_map_to_real_backend_array_fields() {
+    let catalog = enhancement_settings_catalog_file();
+    let defaults = serde_json::to_value(BackendSettings::default()).unwrap();
+    let groups = catalog["groups"].as_array().unwrap();
+    let mut keys: std::collections::HashSet<&str> = catalog["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["key"].as_str().unwrap())
+        .collect();
+    let data_settings = catalog["dataSettings"].as_array().unwrap();
+    assert_eq!(
+        data_settings
+            .iter()
+            .map(|setting| setting["key"].as_str().unwrap())
+            .collect::<std::collections::HashSet<_>>(),
+        std::collections::HashSet::from(["sessionSourceRules", "sessionRetentionPolicies"])
+    );
+    for setting in data_settings {
+        let key = setting["key"].as_str().unwrap();
+        let group = setting["group"].as_str().unwrap();
+        assert!(keys.insert(key), "{key} 在清单里重复");
+        assert!(
+            groups
+                .iter()
+                .any(|entry| entry["id"].as_str() == Some(group)),
+            "{key} 引用了不存在的分组"
+        );
+        assert_eq!(group, "chat");
+        assert_eq!(setting["surface"].as_str(), Some("manager"));
+        assert_eq!(setting["editor"].as_str(), Some(key));
+        assert!(catalog["builtins"].as_array().unwrap().iter().all(|entry| {
+            entry["id"].as_str() != Some(key) && entry["setting"].as_str() != Some(key)
+        }));
+        for field in ["title", "description", "titleEn", "descriptionEn"] {
+            assert!(
+                setting[field]
+                    .as_str()
+                    .is_some_and(|text| !text.trim().is_empty()),
+                "{key} 缺少 {field} 文案"
+            );
+        }
+        assert!(
+            defaults.get(key).and_then(Value::as_array).is_some_and(Vec::is_empty),
+            "{key} 应为 BackendSettings 默认空数组字段"
+        );
     }
 }
 
@@ -1861,6 +1994,9 @@ impl BridgeSettingsService for FakeSettings {
     fn codex_home_dir(&self) -> std::path::PathBuf {
         self.agent_pet_cache.path().join("codex")
     }
+    fn gateway_store(&self) -> codex_plus_core::gateway::store::GatewayStore {
+        codex_plus_core::gateway::store::GatewayStore::at(self.agent_pet_cache.path().join("gateway.json"))
+    }
     fn agent_pet_cache_dir(&self) -> std::path::PathBuf {
         self.agent_pet_cache.path().join("agent-pet-cache")
     }
@@ -2305,4 +2441,26 @@ async fn host_routes_dispatch_registered_handlers_and_map_errors() {
     let failed = handle_bridge_request(ctx, "/extension-market/test-host-failing", json!({})).await;
     assert_eq!(failed["status"], "failed");
     assert!(failed["message"].as_str().unwrap_or_default().contains("gh 未登录"));
+}
+
+/// Codex 里「微信连接」页的路由：连接本体在管理器进程里，由管理器登记宿主路由；
+/// 没登记（bridge 不在管理器进程里）时照实提示「管理器未运行」，而不是「未知路径」。登记后照常分发。
+#[tokio::test]
+async fn weixin_connect_route_needs_the_manager_host_route() {
+    use codex_plus_core::connect::page::BRIDGE_ROUTE;
+    use codex_plus_core::routes::{HostRouteHandler, register_host_route};
+    let ctx = test_context();
+    let missing = handle_bridge_request(ctx.clone(), BRIDGE_ROUTE, json!({ "action": "state" })).await;
+    assert_eq!(missing["status"], "failed");
+    assert!(
+        missing["message"].as_str().unwrap_or_default().contains("Codex++ 管理器未运行"),
+        "{missing}"
+    );
+
+    let echo: HostRouteHandler = Arc::new(|payload| Box::pin(async move { Ok(json!({ "status": "ok", "echo": payload })) }));
+    register_host_route(BRIDGE_ROUTE, echo);
+    let ok = handle_bridge_request(ctx, BRIDGE_ROUTE, json!({ "action": "save", "settings": { "weixinConnectSandbox": "read-only" } })).await;
+    assert_eq!(ok["status"], "ok");
+    assert_eq!(ok["echo"]["action"], "save");
+    assert_eq!(ok["echo"]["settings"]["weixinConnectSandbox"], "read-only");
 }

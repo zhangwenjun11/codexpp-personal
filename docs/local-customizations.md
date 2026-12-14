@@ -18,10 +18,10 @@
 
 ## 上游与交付基线
 
-- 当前基础：上游 2.7.1，源码起点 `7abbcf278dd15e713e3af68c5a089a45332bbf12`（位于该 Release 之后的文档提交）。
-- Release 标签：`v2.7.1`，解析 SHA `d5dcad3b3b9d1ef1dc83ba76a3b8f4c4098d2abe`。
-- 已有 2.7.1 本地修订 DMG 只保证包含当次应用功能；skill 更新不等同于程序又安装或升级。
-- 下一次成功升级后记录新的 Release、集成/兼容提交及 DMG manifest 路径；历史记录保留在 Git。
+- 当前基线为 [v2.9.12](https://github.com/BigPizzaV3/CodexPlusPlus/releases/tag/v2.9.12)，提交 `75b4f1acba1c8ad571a1757a2bf5d2d7e2f752c8`。本地源 `2e1f568993ceb9419a5ac59d53b7a8a9badc33e9`，快照 `local/before-v2.9.12-2e1f5689`。
+- 上游历史重写后，旧基线 `7abbcf27` 对应新版历史的 `c9754b88`。两者差异与本地定制无交集。本次按旧基线做三方合并，保留两个父提交，此后可直接依据共同祖先合并。
+- 管理器「启动急救」页的桥接开关与手动恢复入口迁至 `ExtensionsPage.tsx`，类型和默认值分别在 `app-types.ts` 和 `app-shared.tsx`。沿用新版首次注入和会话停止逻辑。
+- 集成提交、构建与验包记录见本机 `dist/local-release/v2.9.12-2e1f5689/manifest.json` 和同目录构建日志。
 
 ## 固定升级方式
 

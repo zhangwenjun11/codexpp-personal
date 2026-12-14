@@ -663,8 +663,8 @@ pub fn prepare_thread_provider(
     }
 
     let _guard = try_acquire_provider_sync_lifecycle_guard(Some(home))?;
-    if let Some(path) = pending_recovery_journal(home) {
-        anyhow::bail!("Provider sync recovery is pending: {}", path.display());
+    if let Some(path) = blocking_recovery_journal(home, Some(thread_id)) {
+        anyhow::bail!("Provider sync recovery is pending: {}。请在 Codex++ 管理器的会话维护中点击「恢复未完成修复」，完成后重试当前会话。", path.display());
     }
     let config_path = home.join("config.toml");
     let snapshot = resolve_provider_sync_target_snapshot(&config_path, Some(target_provider))
@@ -1461,6 +1461,7 @@ where
             if before == plan.original_sha256 {
                 rollout_journal.push(crate::sync_journal::JournalRollout {
                     path: plan.path.clone(),
+                    recovery_path: None,
                     before_sha256: before,
                     after_sha256: writer.sha256_hex(),
                     original_meta_lines: plan.original_session_meta_lines.clone(),
@@ -3633,6 +3634,212 @@ pub fn snapshot_thread_sidebar_references(
     }))
 }
 
+// The checked core discovery probes all SQLite files, but returns only session DBs.
+// Catalog-only DBs in the same roots must also participate in the host veto.
+pub(crate) fn retention_sidebar_paths(home: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    use crate::retention_state::checked_entry;
+    let mut roots = vec![home.to_path_buf()];
+    if let Some(value) = std::env::var_os("CODEX_SQLITE_HOME") {
+        let value = value.to_str().ok_or_else(|| anyhow::anyhow!("invalid CODEX_SQLITE_HOME"))?.trim();
+        if !value.is_empty() {
+            roots.push(PathBuf::from(value));
+        }
+    }
+    let config = home.join("config.toml");
+    if checked_entry(&config, false)?.is_some() {
+        let text = fs::read_to_string(config)?;
+        let config: toml::Value = text.trim_start_matches('\u{feff}').parse()?;
+        if let Some(value) = config.get("sqlite_home") {
+            roots.push(PathBuf::from(value.as_str().ok_or_else(|| anyhow::anyhow!("invalid sqlite_home"))?));
+        }
+    }
+    let mut paths = std::collections::BTreeSet::new();
+    for root in roots {
+        for dir in [root.clone(), root.join("sqlite")] {
+            if checked_entry(&dir, true)?.is_none() {
+                anyhow::ensure!(dir != root, "SQLite root disappeared");
+                continue;
+            }
+            for entry in fs::read_dir(dir)? {
+                let path = entry?.path();
+                if path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+                    ["db", "sqlite", "sqlite3"].iter().any(|known| ext.eq_ignore_ascii_case(known))
+                }) {
+                    anyhow::ensure!(checked_entry(&path, false)?.is_some(), "SQLite database disappeared");
+                    for sidecar in codex_plus_core::codex_sqlite::codex_sqlite_sidecar_paths(&path) {
+                        checked_entry(&sidecar, false)?;
+                    }
+                    paths.insert(fs::canonicalize(path)?);
+                }
+            }
+        }
+    }
+    Ok(paths.into_iter().collect())
+}
+
+fn verified_sidebar_host(db: &Connection, host_id: &str) -> anyhow::Result<bool> {
+    let columns = table_columns(db, "local_thread_catalog_hosts")?;
+    if host_id.trim().is_empty() || !columns.contains("host_id") {
+        return Ok(false);
+    }
+    let scope = if columns.contains("host_kind") {
+        " AND lower(host_kind) = 'local'"
+    } else if host_id == "local" {
+        ""
+    } else {
+        return Ok(false);
+    };
+    let count: bool = db.query_row(
+        &format!("SELECT count(*) = 1 AND sum(CASE WHEN 1 = 1{scope} THEN 1 ELSE 0 END) = 1
+                  FROM local_thread_catalog_hosts WHERE host_id = ?1"),
+        [host_id],
+        |row| row.get(0),
+    )?;
+    Ok(count)
+}
+
+fn retention_catalog_rows(
+    db: &Connection,
+    table: &str,
+    thread_id: &str,
+) -> anyhow::Result<Vec<Value>> {
+    let columns = table_columns(db, table)?;
+    if columns.is_empty() {
+        return Ok(Vec::new());
+    }
+    anyhow::ensure!(columns.contains("thread_id"), "unverified sidebar schema");
+    let rows = crate::storage::select_retention_dicts(
+        db,
+        &format!("SELECT * FROM {table} WHERE thread_id IN (?1, ?2)"),
+        &[&thread_id, &format!("local:{thread_id}")],
+    )?;
+    for row in &rows {
+        let Some(host_id) = row["host_id"].as_str() else {
+            anyhow::bail!("sidebar_host_unverified");
+        };
+        anyhow::ensure!(
+            row["thread_id"].as_str() == Some(thread_id) && verified_sidebar_host(db, host_id)?,
+            "sidebar_host_unverified"
+        );
+    }
+    Ok(rows)
+}
+
+pub(crate) fn snapshot_local_retention_sidebar(
+    home: &Path,
+    paths: &[PathBuf],
+    thread_id: &str,
+) -> anyhow::Result<Value> {
+    let path = home.join(".codex-global-state.json");
+    if crate::retention_state::checked_entry(&path, false)?.is_some() {
+        let state: Value = serde_json::from_slice(&fs::read(path)?)?;
+        let root = state.as_object().ok_or_else(|| anyhow::anyhow!("invalid global sidebar state"))?;
+        let check_key = |key: &str| {
+            let decoded = key.replace("%3A", ":").replace("%3a", ":");
+            anyhow::ensure!(
+                !decoded.strip_suffix(thread_id).is_some_and(|prefix| prefix.ends_with(':'))
+                    || thread_key_matches(key, thread_id) || sidebar_atom_key_matches(key, thread_id),
+                "sidebar_host_unverified"
+            );
+            Ok(())
+        };
+        if let Some(ids) = root.get("projectless-thread-ids") {
+            for id in ids.as_array().ok_or_else(|| anyhow::anyhow!("invalid projectless thread list"))? {
+                check_key(id.as_str().ok_or_else(|| anyhow::anyhow!("invalid projectless thread ID"))?)?;
+            }
+        }
+        for name in ["thread-projectless-output-directories", "thread-workspace-root-hints",
+            "thread-writable-roots", "electron-persisted-atom-state"] {
+            if let Some(value) = root.get(name) {
+                for key in value.as_object().ok_or_else(|| anyhow::anyhow!("invalid global sidebar map"))?.keys() {
+                    check_key(key)?;
+                }
+            }
+        }
+    }
+    let mut catalog = Vec::new();
+    for path in paths {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+        db.busy_timeout(std::time::Duration::ZERO)?;
+        for table in SIDEBAR_CATALOG_TABLES {
+            let rows = retention_catalog_rows(&db, table, thread_id)?;
+            if !rows.is_empty() {
+                catalog.push(json!({"db_path": path, "table": table, "rows": rows}));
+            }
+        }
+    }
+    let global = snapshot_thread_from_global_state(home, thread_id)?;
+    if let Some(ids) = global["projectless-thread-ids"].as_array() {
+        anyhow::ensure!(
+            ids.iter().map(|id| id.as_str().unwrap()).collect::<HashSet<_>>().len() == ids.len(),
+            "duplicate sidebar references cannot be restored exactly"
+        );
+    }
+    Ok(json!({"thread_id": thread_id, "local_only": true,
+        "global_state": global, "catalog": catalog}))
+}
+
+pub(crate) fn remove_local_retention_sidebar(
+    home: &Path,
+    paths: &[PathBuf],
+    thread_id: &str,
+    expected: &Value,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        &snapshot_local_retention_sidebar(home, paths, thread_id)? == expected,
+        "sidebar changed before retention cleanup"
+    );
+    for path in paths {
+        let entries = expected["catalog"].as_array().unwrap().iter().filter(|entry| {
+            entry["db_path"].as_str().is_some_and(|p| Path::new(p) == path)
+        }).collect::<Vec<_>>();
+        if entries.is_empty() {
+            continue;
+        }
+        let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+        db.busy_timeout(std::time::Duration::ZERO)?;
+        db.pragma_update(None, "foreign_keys", "ON")?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let before: usize = tx.query_row("SELECT total_changes()", [], |row| row.get(0))?;
+        let mut removed = 0;
+        for entry in entries {
+            let table = entry["table"].as_str().unwrap();
+            let rows = retention_catalog_rows(&tx, table, thread_id)?;
+            anyhow::ensure!(entry["rows"] == json!(rows), "sidebar catalog changed before cleanup");
+            let mut hosts = std::collections::BTreeMap::new();
+            for row in &rows {
+                *hosts.entry(row["host_id"].as_str().unwrap()).or_insert(0) += 1;
+            }
+            for (host, count) in hosts {
+                let affected = tx.execute(
+                    &format!("DELETE FROM {table} WHERE thread_id = ?1 AND host_id = ?2"),
+                    [thread_id, host],
+                )?;
+                anyhow::ensure!(affected == count, "sidebar catalog delete conflict");
+                removed += affected;
+            }
+        }
+        let after: usize = tx.query_row("SELECT total_changes()", [], |row| row.get(0))?;
+        anyhow::ensure!(after - before == removed, "unexpected sidebar catalog delete side effects");
+        let metadata_columns = table_columns(&tx, "local_thread_catalog_metadata")?;
+        update_local_catalog_metadata(&tx, &metadata_columns, removed)?;
+        tx.commit()?;
+    }
+    remove_thread_from_global_state(home, thread_id)?;
+    crate::retention_state::checked_entry(&thread_tombstone_path(home), false)?;
+    record_thread_tombstone(home, thread_id)?;
+    Ok(())
+}
+
+fn snapshot_catalog_paths(home: &Path, snapshot: &Value) -> anyhow::Result<HashSet<PathBuf>> {
+    if snapshot["local_only"] == true {
+        codex_plus_core::codex_sqlite::checked_session_db_paths_from_home(home)?;
+        Ok(retention_sidebar_paths(home)?.into_iter().collect())
+    } else {
+        sidebar_catalog_db_paths(home)
+    }
+}
+
 /// Restore a previously captured sidebar snapshot. Existing values are kept so
 /// an undo cannot overwrite changes made after deletion.
 pub fn restore_thread_sidebar_references(
@@ -3670,7 +3877,7 @@ pub fn validate_thread_sidebar_snapshot(codex_home: &Path, snapshot: &Value) -> 
         let entries = catalog
             .as_array()
             .ok_or_else(|| anyhow::anyhow!("sidebar snapshot catalog must be an array"))?;
-        let allowed_paths = sidebar_catalog_db_paths(codex_home)?;
+        let allowed_paths = snapshot_catalog_paths(codex_home, snapshot)?;
         for entry in entries {
             let table = entry
                 .get("table")
@@ -3692,6 +3899,11 @@ pub fn validate_thread_sidebar_snapshot(codex_home: &Path, snapshot: &Value) -> 
                 .get("rows")
                 .and_then(Value::as_array)
                 .ok_or_else(|| anyhow::anyhow!("sidebar catalog entry rows must be an array"))?;
+            let strict_db = if snapshot["local_only"] == true {
+                Some(Connection::open_with_flags(&canonical, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW)?)
+            } else {
+                None
+            };
             for row in rows {
                 let row_id = row
                     .get("thread_id")
@@ -3699,6 +3911,15 @@ pub fn validate_thread_sidebar_snapshot(codex_home: &Path, snapshot: &Value) -> 
                     .ok_or_else(|| anyhow::anyhow!("sidebar catalog row is missing thread_id"))?;
                 if row_id != thread_id {
                     anyhow::bail!("sidebar catalog row thread_id does not match snapshot");
+                }
+                if let Some(db) = &strict_db {
+                    let host = row["host_id"].as_str().ok_or_else(|| anyhow::anyhow!("sidebar_host_unverified"))?;
+                    let columns = table_columns(db, table)?;
+                    anyhow::ensure!(
+                        columns.contains("host_id") && columns.contains("thread_id") && verified_sidebar_host(db, host)?
+                            && row.as_object().is_some_and(|row| row.keys().all(|key| columns.contains(key))),
+                        "sidebar restore scope is no longer verified"
+                    );
                 }
             }
         }
@@ -3893,7 +4114,7 @@ fn restore_thread_to_catalog_dbs(
     let Some(entries) = snapshot.get("catalog").and_then(Value::as_array) else {
         return Ok(0);
     };
-    let allowed_paths = sidebar_catalog_db_paths(codex_home)?;
+    let allowed_paths = snapshot_catalog_paths(codex_home, snapshot)?;
     let mut restored_total = 0usize;
     for entry in entries {
         let path = PathBuf::from(entry["db_path"].as_str().unwrap_or_default());
@@ -3917,7 +4138,13 @@ fn restore_thread_to_catalog_dbs(
         let mut restored = 0usize;
         for row in rows {
             if let Some(row) = row.as_object() {
-                restored += insert_row_ignore(&tx, table, row)?;
+                if snapshot["local_only"] == true {
+                    let host = row.get("host_id").and_then(Value::as_str).ok_or_else(|| anyhow::anyhow!("sidebar_host_unverified"))?;
+                    anyhow::ensure!(verified_sidebar_host(&tx, host)?, "sidebar_host_unverified");
+                }
+                let inserted = insert_row_ignore(&tx, table, row)?;
+                anyhow::ensure!(snapshot["local_only"] != true || inserted == 1, "sidebar restore conflict");
+                restored += inserted;
             }
         }
         if restored > 0 {
@@ -4936,7 +5163,7 @@ fn restore_bulk_session_rewrite(change: &AppliedBulkSessionRewrite) -> anyhow::R
     codex_plus_core::settings::atomic_write_with(&change.plan.path, |file| {
         let mut writer = HashingWriter::new(BufWriter::new(file));
         let source_sha256 = stream_restore_rollout_session_meta_lines(
-            &change.plan.path,
+            BufReader::new(File::open(&change.plan.path)?),
             &change.plan.original_session_meta_lines,
             &mut writer,
         )?;
@@ -4958,12 +5185,49 @@ fn restore_bulk_session_rewrite(change: &AppliedBulkSessionRewrite) -> anyhow::R
 pub(crate) fn restore_recovery_rollout(
     change: &crate::sync_journal::JournalRollout,
 ) -> anyhow::Result<()> {
-    if sha256_file(&change.path)? == change.before_sha256 {
+    let path = change.recovery_path.as_deref().unwrap_or(&change.path);
+    let metadata = fs::symlink_metadata(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            anyhow::anyhow!("会话文件缺失，请找回 {} 或对应的 .jsonl.zst 后重试", change.path.display())
+        } else {
+            error.into()
+        }
+    })?;
+    anyhow::ensure!(metadata.is_file(), "journal rollout is not a regular file");
+    if path.extension().is_some_and(|extension| extension == "zst") {
+        let decoded_hash = || sha256_reader(zstd::stream::read::Decoder::new(File::open(path)?)?);
+        let current = decoded_hash()?;
+        if current == change.before_sha256 {
+            return Ok(());
+        }
+        anyhow::ensure!(current == change.after_sha256, "压缩会话内容与同步记录不符，保留原文件");
+        codex_plus_core::settings::atomic_write_with(path, |file| {
+            let reader = zstd::stream::read::Decoder::new(File::open(path)?)?;
+            let mut encoder = zstd::stream::write::Encoder::new(file, 0)?;
+            let mut writer = HashingWriter::new(&mut encoder);
+            let source = stream_restore_rollout_session_meta_lines(
+                BufReader::new(reader), &change.original_meta_lines, &mut writer,
+            )?;
+            if writer.sha256_hex() != change.before_sha256 {
+                return Err(std::io::Error::other("rollout rollback hash mismatch"));
+            }
+            encoder.finish()?;
+            if source != current || decoded_hash()? != current
+                || change.path.try_exists()? || !fs::symlink_metadata(path)?.is_file()
+            {
+                return Err(std::io::Error::other(BULK_SESSION_SOURCE_CHANGED_ERROR));
+            }
+            Ok(())
+        })?;
+        restore_file_mtime(path, change.original_mtime);
+        return Ok(());
+    }
+    if sha256_file(path)? == change.before_sha256 {
         return Ok(());
     }
     restore_bulk_session_rewrite(&AppliedBulkSessionRewrite {
         plan: BulkSessionRewritePlan {
-            path: change.path.clone(),
+            path: path.to_owned(),
             original_sha256: change.before_sha256.clone(),
             original_mtime: change.original_mtime,
             original_session_meta_lines: change.original_meta_lines.clone(),
@@ -4973,12 +5237,10 @@ pub(crate) fn restore_recovery_rollout(
 }
 
 fn stream_restore_rollout_session_meta_lines<W: Write>(
-    path: &Path,
+    mut reader: impl BufRead,
     original_session_meta_lines: &[String],
     writer: &mut W,
 ) -> std::io::Result<String> {
-    let file = File::open(path)?;
-    let mut reader = BufReader::new(file);
     let mut line = String::new();
     let mut hasher = Sha256::new();
     let mut originals = original_session_meta_lines.iter();
@@ -5022,7 +5284,10 @@ fn stream_restore_rollout_session_meta_lines<W: Write>(
 }
 
 fn sha256_file(path: &Path) -> std::io::Result<String> {
-    let mut reader = BufReader::new(File::open(path)?);
+    sha256_reader(BufReader::new(File::open(path)?))
+}
+
+fn sha256_reader(mut reader: impl Read) -> std::io::Result<String> {
     let mut buffer = [0_u8; 64 * 1024];
     let mut hasher = Sha256::new();
     loop {
@@ -6528,7 +6793,7 @@ fn timestamp_expr(columns: &HashSet<String>, ms_column: &str, seconds_column: &s
     }
 }
 
-fn global_state_snapshot(path: &Path) -> anyhow::Result<(Vec<u8>, Map<String, Value>)> {
+pub(crate) fn global_state_snapshot(path: &Path) -> anyhow::Result<(Vec<u8>, Map<String, Value>)> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -6764,6 +7029,10 @@ fn pending_recovery_result(home: &Path, target_provider: &str) -> Option<Provide
 /// 返回未完成/无法确认安全的恢复位置；namespace 本身不可读时返回该目录供诊断。
 /// 只有 namespace 不存在，或全部受管 journal 明确完成，才返回 None。
 pub fn pending_recovery_journal(home: &Path) -> Option<PathBuf> {
+    blocking_recovery_journal(home, None)
+}
+
+fn blocking_recovery_journal(home: &Path, resume_thread_id: Option<&str>) -> Option<PathBuf> {
     let root = home.join("backups_state/provider-sync");
     let entries = match fs::read_dir(&root) {
         Ok(entries) => entries,
@@ -6804,17 +7073,23 @@ pub fn pending_recovery_journal(home: &Path) -> Option<PathBuf> {
         if metadata.get("managedBy").and_then(Value::as_str) != Some("Codex++ provider sync") {
             return Some(journal);
         }
-        let finished = fs::read(&journal)
+        let can_continue = fs::read(&journal)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .is_some_and(|value| {
                 value.get("version").and_then(Value::as_u64) == Some(1)
-                    && matches!(
-                        value.get("state").and_then(Value::as_str),
-                        Some("complete" | "rolled_back")
-                    )
+                    && (matches!(
+                            value.get("state").and_then(Value::as_str),
+                            Some("complete" | "rolled_back")
+                        )
+                        || (metadata.get("namespace").and_then(Value::as_str)
+                            == Some("provider-sync")
+                            && resume_thread_id.is_some_and(|id| {
+                                serde_json::from_value::<SyncJournal>(value)
+                                    .is_ok_and(|journal| journal.permits_thread_prepare(id))
+                            })))
             });
-        if !finished {
+        if !can_continue {
             return Some(journal);
         }
     }
