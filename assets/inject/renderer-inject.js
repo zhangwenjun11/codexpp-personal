@@ -2513,6 +2513,7 @@
     "正文里的 - [ ] 清单": "- [ ] checklist in description",
     "此 Agent 暂无法验证": "This agent cannot be verified yet",
     "此会话仍使用旧供应商连接，请重新启动 Codex 后重试": "This session is still using the previous provider connection. Restart Codex and try again.",
+    "此会话仍有附属侧聊，请先单独删除侧聊。": "Delete the attached side chats first, then try again.",
     "此会话格式不支持可靠截断，未执行回滚。": "This conversation format does not support reliable truncation; rollback skipped.",
     "此会话正在检查连接，请稍后重新发送": "This session is checking its connection. Please resend shortly.",
     "此平台不支持浏览器连接检测": "Browser connection check is not supported on this platform",
@@ -3522,7 +3523,7 @@
     [/^选择 (.+)$/, "Select $1"],
     [/^删除“(.+)”？这将关闭尚未创建成功的会话，无法撤销。$/, "Delete \"$1\"? This will close the uncreated session and cannot be undone."],
     [/^删除“(.+)”？这将永久删除远端任务及其子任务，无法撤销。$/, "Delete \"$1\"? This will permanently delete the remote task and its subtasks and cannot be undone."],
-    [/^删除“(.+)”？这将永久删除该会话、子代理会话和附属侧聊，不备份，无法撤销。$/, "Delete \"$1\"? This permanently deletes the chat, its subagent chats and attached side chats without a backup. This cannot be undone."],
+    [/^删除“(.+)”？这将永久删除该会话及其子代理会话，不备份，无法撤销。如有附属侧聊，请先单独删除。$/, "Delete \"$1\"? This permanently deletes the chat and its subagent chats without a backup. This cannot be undone. Delete any attached side chats separately first."],
     [/^删除“(.+)”？$/, "Delete \"$1\"?"],
     [/^关闭待创建会话失败：(.+)$/, "Failed to close pending session: $1"],
     [/^自动重试已达上限 (\d+) 次，仍未抢到模型容量；可点浮标上的「继续」再试。$/, "Auto-retry reached the limit ($1) without securing capacity; click \"Resume\" on the floating badge to retry."],
@@ -28272,11 +28273,14 @@ ${entry.proxy ?? ""}${access}${active}`)}`;
       if (client?.disposed === true || (typeof client?.hostId === "string" && client.hostId !== ref.host_id)) client = null;
       if (!client) return failed("当前未找到对应主机的原生删除客户端；请使用 Codex 原生删除，未进行本地回退");
       const result = await client.sendRequest("thread/delete", { threadId });
-      if (result?.error || result?.status === "failed") throw new Error("native deletion failed");
+      if (result?.error || result?.status === "failed") throw new Error(result.error?.message || result.message || "native deletion failed");
       // 原生 thread/deleted 通知由同 host manager 清理缓存；这里不碰本地库或伪造 undo。
       const message = local ? "会话已永久删除，无法撤销" : "远端任务及子任务已永久删除，无法撤销";
       return { status: "server_deleted", session_id: ref.session_id, message, undo_token: null, backup_path: null };
-    } catch {
+    } catch (error) {
+      if (local && String(error?.message || error).includes("cannot delete thread while attached thread")) {
+        return failed("此会话仍有附属侧聊，请先单独删除侧聊。");
+      }
       return failed(local ? "原生删除结果未确认，请刷新会话列表后再检查" : "远端删除结果未确认，未进行本地回退；请先刷新远端状态再决定是否重试");
     }
   }
@@ -35637,7 +35641,7 @@ ${entry.proxy ?? ""}${access}${active}`)}`;
       overlay.innerHTML = `
         <div class="codex-delete-confirm-content" role="dialog" aria-modal="true" aria-label="删除会话">
           <div class="codex-delete-confirm-title">删除会话</div>
-          <div class="codex-delete-confirm-message">删除“${escapeHtml(title)}”？${uncreated ? "这将关闭尚未创建成功的会话，无法撤销。" : hostId !== "local" ? "这将永久删除远端任务及其子任务，无法撤销。" : nativeLocal ? "这将永久删除该会话、子代理会话和附属侧聊，不备份，无法撤销。" : ""}</div>
+          <div class="codex-delete-confirm-message">删除“${escapeHtml(title)}”？${uncreated ? "这将关闭尚未创建成功的会话，无法撤销。" : hostId !== "local" ? "这将永久删除远端任务及其子任务，无法撤销。" : nativeLocal ? "这将永久删除该会话及其子代理会话，不备份，无法撤销。如有附属侧聊，请先单独删除。" : ""}</div>
           <div class="codex-delete-confirm-actions">
             <button type="button" data-codex-delete-cancel="true">取消</button>
             <button type="button" data-codex-delete-confirm="true">${nativeLocal ? "永久删除" : "删除"}</button>

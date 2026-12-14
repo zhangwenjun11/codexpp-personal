@@ -899,11 +899,14 @@
       if (client?.disposed === true || (typeof client?.hostId === "string" && client.hostId !== ref.host_id)) client = null;
       if (!client) return failed("当前未找到对应主机的原生删除客户端；请使用 Codex 原生删除，未进行本地回退");
       const result = await client.sendRequest("thread/delete", { threadId });
-      if (result?.error || result?.status === "failed") throw new Error("native deletion failed");
+      if (result?.error || result?.status === "failed") throw new Error(result.error?.message || result.message || "native deletion failed");
       // 原生 thread/deleted 通知由同 host manager 清理缓存；这里不碰本地库或伪造 undo。
       const message = local ? "会话已永久删除，无法撤销" : "远端任务及子任务已永久删除，无法撤销";
       return { status: "server_deleted", session_id: ref.session_id, message, undo_token: null, backup_path: null };
-    } catch {
+    } catch (error) {
+      if (local && String(error?.message || error).includes("cannot delete thread while attached thread")) {
+        return failed("此会话仍有附属侧聊，请先单独删除侧聊。");
+      }
       return failed(local ? "原生删除结果未确认，请刷新会话列表后再检查" : "远端删除结果未确认，未进行本地回退；请先刷新远端状态再决定是否重试");
     }
   }

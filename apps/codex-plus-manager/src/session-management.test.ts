@@ -435,7 +435,7 @@ for (const mode of ["single", "batch"] as const) {
     const done = mode === "single" ? await deletion.deleteLocalSession(firstSourceRow) : await deletion.deleteLocalSessions([firstSourceRow, firstSourceRow]);
     assert.equal(done, true);
     assert.equal(deletion.confirmations.length, 1);
-    assert.match(deletion.confirmations[0].message, /永久删除.*子代理会话和附属侧聊.*无法撤销/);
+    assert.match(deletion.confirmations[0].message, /永久删除.*子代理会话.*无法撤销.*附属侧聊，请先单独删除/);
     assert.ok(deletion.confirmations[0].message.includes(firstSourceRow.title));
     assert.equal(deletion.calls.length, 1);
     const args = deletion.calls[0].args as { native: boolean; request: { sessions?: unknown[] } };

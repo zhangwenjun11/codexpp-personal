@@ -666,6 +666,25 @@ test("cancel, missing client, wrong host and RPC failure never fall back to loca
   }
 });
 
+test("an attached chat blocks native deletion without retrying or deleting other chats", async () => {
+  const f = deleteFixture();
+  f.settings.sessionDeleteNative = true;
+  f.context.confirmDelete = () => Promise.resolve(true);
+  let calls = 0;
+  f.context.codexPlusAppServerClient = () => ({
+    hostId: "local",
+    sendRequest() {
+      calls++;
+      throw new Error("cannot delete thread while attached thread fixture exists");
+    },
+  });
+  await f.begin();
+  assert.equal(calls, 1);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.rows[0].removed, false);
+  assert.match(f.toasts[0], /附属侧聊，请先单独删除/);
+});
+
 test("changing settings during backup confirmation cannot upgrade it to permanent deletion", async () => {
   const f = deleteFixture();
   const answer = deferred<boolean>();

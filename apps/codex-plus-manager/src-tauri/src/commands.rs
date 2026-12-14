@@ -7223,9 +7223,14 @@ fn delete_local_session_under_guard(
         );
     }
     if let Some(client) = client {
-        if tauri::async_runtime::block_on(client.delete_thread(session_id)).is_err() {
+        if let Err(error) = tauri::async_runtime::block_on(client.delete_thread(session_id)) {
+            let message = if error.to_string().contains("cannot delete thread while attached thread") {
+                "此会话仍有附属侧聊，请先单独删除侧聊。"
+            } else {
+                "原生删除未确认成功，请刷新会话列表后检查。"
+            };
             return failed_delete_result(
-                "原生删除未确认成功，请刷新会话列表后检查。".into(),
+                message.into(),
                 session_id.to_string(),
                 None,
             );

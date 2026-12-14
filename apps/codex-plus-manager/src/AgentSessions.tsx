@@ -31,10 +31,10 @@ export async function confirmCodexSessionDelete(
   }
   const message = typeof selection === "string"
     ? native
-      ? tf("永久删除会话“{0}”及其子代理会话和附属侧聊？不会创建备份，无法撤销。", [selection])
+      ? tf("永久删除会话“{0}”及其子代理会话？不会创建备份，无法撤销。如有附属侧聊，请先单独删除。", [selection])
       : tf("删除会话“{0}”？此操作会删除本地数据库记录和 rollout 文件，并创建备份。", [selection])
     : native
-      ? tf("永久删除选中的 {0} 个会话及其子代理会话和附属侧聊？不会创建备份，无法撤销。\n\n{1}{2}", [selection.count, selection.preview, selection.extraCount])
+      ? tf("永久删除选中的 {0} 个会话及其子代理会话？不会创建备份，无法撤销。如有附属侧聊，请先单独删除。\n\n{1}{2}", [selection.count, selection.preview, selection.extraCount])
       : tf("删除选中的 {0} 个会话？此操作会删除本地数据库记录和 rollout 文件，并为每个会话创建备份。\n\n{1}{2}", [selection.count, selection.preview, selection.extraCount]);
   const confirmed = await appConfirm(message, {
     title: typeof selection === "string" ? t("删除会话") : t("批量删除会话"),

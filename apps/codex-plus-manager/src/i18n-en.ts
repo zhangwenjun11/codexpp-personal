@@ -2728,8 +2728,9 @@ export const EN_PLAIN: Record<string, string> = {
   "图片": "Image",
   "在侧栏悬停会话时显示删除按钮。": "Show a delete button on hover in the sidebar.",
   "使用原生删除": "Use native deletion",
-  "侧栏和管理器共用，默认开启。永久删除所选本机会话、子代理会话和附属侧聊，无法撤销。关闭后仅删除所选会话，先备份，可撤销。":
-    "On by default in the sidebar and manager. Permanently deletes selected local chats, their subagent chats and attached side chats. Turn off to back up and delete only the selected chats, with undo.",
+  "侧栏和管理器共用，默认开启。永久删除所选本机会话及其子代理会话，无法撤销。附属侧聊需先单独删除。关闭后仅删除所选会话，先备份，可撤销。":
+    "On by default in the sidebar and manager. Permanently deletes selected local chats and their subagent chats. Delete attached side chats separately first. Turn off to back up and delete only the selected chats, with undo.",
+  "此会话仍有附属侧聊，请先单独删除侧聊。": "Delete the attached side chats first, then try again.",
   "读取会话删除设置失败，未删除。": "Could not read session deletion settings. Nothing was deleted.",
   "删除模式已变化，请重新确认。": "Deletion mode changed. Please confirm again.",
   "未找到桌面版 Codex CLI，未删除。": "The desktop Codex CLI was not found. Nothing was deleted.",
@@ -5215,10 +5216,10 @@ export const EN_TEMPLATE: Record<string, string> = {
   "模型「{0}」不能路由到聚合供应商。": "Model “{0}” cannot route to an aggregate provider.",
   "模型「{0}」的目标供应商必须使用 Responses API。": "The target provider for model “{0}” must use the Responses API.",
   "模型「{0}」的目标供应商缺少 Base URL 或 Key。": "The target provider for model “{0}” is missing a Base URL or key.",
-  "永久删除会话“{0}”及其子代理会话和附属侧聊？不会创建备份，无法撤销。":
-    "Permanently delete “{0}”, its subagent chats and attached side chats? No backup will be made. This cannot be undone.",
-  "永久删除选中的 {0} 个会话及其子代理会话和附属侧聊？不会创建备份，无法撤销。\n\n{1}{2}":
-    "Permanently delete the {0} selected chats, their subagent chats and attached side chats? No backup will be made. This cannot be undone.\n\n{1}{2}",
+  "永久删除会话“{0}”及其子代理会话？不会创建备份，无法撤销。如有附属侧聊，请先单独删除。":
+    "Permanently delete “{0}” and its subagent chats? No backup will be made. This cannot be undone. Delete any attached side chats separately first.",
+  "永久删除选中的 {0} 个会话及其子代理会话？不会创建备份，无法撤销。如有附属侧聊，请先单独删除。\n\n{1}{2}":
+    "Permanently delete the {0} selected chats and their subagent chats? No backup will be made. This cannot be undone. Delete any attached side chats separately first.\n\n{1}{2}",
   "删除会话“{0}”？此操作会删除本地数据库记录和 rollout 文件，并创建备份。":
     "Delete session “{0}”? This deletes the local database record and rollout file, and creates a backup.",
   "删除脚本“{0}”？此操作会移除本地脚本文件。": "Delete script “{0}”? This removes the local script file.",
