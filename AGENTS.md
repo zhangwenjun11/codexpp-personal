@@ -96,6 +96,8 @@
 
 ## 改完即构建启动（硬性要求）
 
+例外仅限 `codex-release-dmg` 工作流。维护技能本身只验证技能与脚本。纯 DMG 交付执行测试、构建和验包，默认不创建 `dist/local-build`，不运行 `relaunch-local.mjs`，不启动、重启或安装应用。用户明确要求 GUI 验证时才按下文使用固定测试实例。
+
 每次改动完成、测试通过后，必须构建并启动本地实例，供用户在应用里实测。
 
 推荐一条命令：`node scripts/relaunch-local.mjs`

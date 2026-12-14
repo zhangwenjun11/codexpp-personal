@@ -1,6 +1,6 @@
 ---
 name: codex-release-dmg
-description: 查询 CodexPlusPlus 线上 Release，让用户确认版本后，将上游版本合入常用本地定制分支，保留全部已提交定制，测试并交付 macOS DMG。用于持续维护任意本地功能和界面定制；不推送远程、不发版、不自动安装。
+description: 用户要求更新 CodexPlusPlus、合入上游并保留本地定制或重新打包 macOS DMG 时使用。确认线上 Release 后合并、测试并交付 DMG 链接，默认不启动、不安装、不推送、不发版。
 ---
 
 # Codex++ 常用定制分支升级与 DMG 交付
@@ -15,7 +15,9 @@ description: 查询 CodexPlusPlus 线上 Release，让用户确认版本后，�
 - [定制分支维护说明](../../../docs/local-customizations.md) 保存定制清单及上游交付基线；以源分支实际提交历史和代码为准，清单不完整不能成为丢弃定制的理由。
 - `codex/local-bridge-repair` / `c7161f59` 仅为第一项定制的历史线索，不能作为未来升级的唯一源。
 - 不覆盖未提交文件，不对原工作树 stash/reset/clean；脏工作树使用新的隔离工作树，必要但未提交的功能改动先明确归属。
-- 不安装 DMG、不替换 `/Applications`、不结束或接管用户正在用的 Codex。确需 GUI 验证时遵守固定 `dist/local-build/Codex++.app` 规则，标明测试实例并在结束后退出；不能把空白测试配置当成日常安装。
+- **默认仅交付 DMG**。隔离 Git 工作树用于合并和构建，不需要隔离 GUI 实例。不要运行 `relaunch-local.mjs`、创建 `dist/local-build`、启动或重启应用、替换 `/Applications`、操作真实配置或干预日常进程。用户明确要求 GUI 验证时另按 AGENTS.md 固定实例规则执行，先核对运行路径，只退出本次启动的实例。
+- 用户中途改要求时立即调整待办，更新本次 `build-input.json` 的最终交付范围与实际执行结果，保留变更记录。已验证且输入未变的合并和构建可复用。
+- 仅维护技能时不触发升级。改打包脚本后用 `python3 -B <skill-dir>/scripts/test_package_dmg.py` 验证临时样包的成功、异常清理和拒绝覆盖行为，改配置检查后运行下方的 `check_config.py`。
 
 ## 1. 查询 Release 并等待选择
 
@@ -23,15 +25,18 @@ description: 查询 CodexPlusPlus 线上 Release，让用户确认版本后，�
 
 1. 查询 GitHub Releases API 的 `releases/latest` 与最近 `releases` 列表，或官方 Release 页面。取得最新正式版本及最近几个稳定候选；排除 draft，预发布另列且不默认推荐。比较发布时间，区分 Latest 标记与版本排序。网络失败时说明，不拿缓存冒充最新。
 2. 核对当前运行程序路径、Info.plist 版本、常用定制分支及源 SHA、上次 Release 基线和完整定制清单。展示本次将保留哪些定制；版本号相同时用本地标记区别官方版与修订版，不输出凭据。
-3. 可 `git fetch <已核对remote> tag <候选tag>` 把候选源码拉到本机。此时不切换工作树、不合并、不 cherry-pick、不编译。
+3. 复用当前 clone，用 `git fetch --no-tags <已核对remote> tag <候选tag>` 获取候选。不要盲目 `pull` 主分支、重新 clone 或下载 ZIP 代替 Git 历史。遇到同名标签变化先核对远端，禁止强制覆盖。此时不切换工作树、不合并、不编译。
 4. 给出简短候选表：当前安装/基线、最新稳定候选与最近稳定备选、发布时间和时区、影响桥接/启动/构建的变更，以及 Release 链接。
 5. **询问用户选择标签，并确认保留源分支全部定制、合并、测试、打包及成功后更新常用分支，然后停下等待。** 有异步询问工具时用它，否则在最终回复提问。无回复、只展示候选、含糊的“看一下”均不算确认。若同次请求已经明确选择标签并授权执行，核验它确为线上 Release 后可继续，不重复询问。
 
-确认绑定仓库、Release URL、标签及解析后的 SHA、本地补丁源分支及源 SHA。之后不擅自换成又出现的新版；若标签 SHA 变化，重新确认。
+确认绑定仓库、Release URL、标签及解析后的提交 SHA、本地定制分支及源 SHA。截图中的版本号不算确认。之后不擅自换版，若标签 SHA 变化则重新确认。
+
+GitHub API、Git 和 Cargo 分别检查连通性。查询设置超时，暂时性失败最多重试两次。直连超时时查看 `scutil --proxy` 中已启用的代理，仅在当前子进程使用已核实的代理并重试，不写全局配置、不硬编码端口、不打印凭据。按锁文件检查依赖缓存，缺失时按仓库授权处理，构建成功前不能拿历史产物交付。
 
 ## 2. 保留全部定制，将已确认 Release 合入
 
 - 给已确认源 SHA 建不覆盖现有标签的本地快照。以 **源分支确认 SHA** 创建临时集成分支（如 `codex/integrate-vX.Y.Z-<唯一后缀>`）和隔离工作树，再将 **选定 Release SHA** merge 进来。不是从上游空树只挑几个已知功能，也不合并 `origin/main`。
+- 合并前执行 `git merge-base <源SHA> <ReleaseSHA>`。无共同祖先先检查 `git rev-parse --is-shallow-repository`，补齐必要历史后重试。若确认上游重写，按维护记录定位旧基线和对应新基线，核对各自祖先关系、两基线差异、旧基线至定制源的改动及交集。仅在基线可信时以旧基线、定制源、目标 Release 显式三方合并，保留后两者为父提交，复核结果相对双方的差异。基线不明时暂停，不能直接 `--allow-unrelated-histories` 或套用历史 SHA。
 - 合并保留常用分支完整提交历史，包括后续定制、回归测试、skill 与维护文档。确认源 SHA 和 Release SHA 均为集成结果祖先。只处理选定 Release 引起的兼容冲突，不整理或删除用户未要求移除的定制。
 - 先看上游是否已有等效实现；合并时消除重复代码但保留用户行为。任何定制拟移除、被替代或行为改变时明确列出，不能以“上游更新了”为由静默丢弃。
 - 冲突按新源码手工整合，禁止整文件选择一侧覆盖。常规兼容调整在本次授权内；改变用户行为/范围时先说明并请求决定。
@@ -49,16 +54,22 @@ description: 查询 CodexPlusPlus 线上 Release，让用户确认版本后，�
 ```text
 cargo test --locked -p codex-plus-core --lib bridge_
 cargo test --locked -p codex-plus-launcher --lib
+cargo test --locked -p codex-plus-core --lib -- sync_adds_removes_and_preserves_foreign_hooks_stably normalize_duplicate_toml_text_keeps_array_table_parent_headers
+cargo test --locked -p codex-plus-core --test all -- relay_config::apply_relay_files_preserves_live_desktop_personalization_settings relay_config::apply_relay_files_removes_stale_profile_hook_state_when_live_config_has_none
+python3 <skill-dir>/scripts/check_config.py
 node --test apps/codex-plus-manager/src/enhancement-settings.test.ts apps/codex-plus-manager/src/renderer-inject.test.ts
 ```
 
+检查 Rust 过滤器实际命中，覆盖拓展重复同步、数组父表和供应商切换时的 hooks 状态。[配置检查](scripts/check_config.py) 在独立 HOME、CODEX_HOME 和工作目录用桌面 CLI 加载合成样例，确认 `[[hooks.Stop]]` 与 `[[hooks.Stop.hooks]]` 配对时通过，缺父数组时能识别错误。可用 `--cli` 选择目标桌面端自带的可执行文件。无对应 CLI 时记录未验证项，不读取或修补真实配置，不把样例通过当成实际聊天验证或根因结论。
+
 Node 按当前运行时选择支持的 TS 测试方式。执行 TypeScript 检查及 Vite 构建；分片变化先运行 `node scripts/assemble-renderer-inject.mjs`，再 `--check`。上游路径变化时先定位，不机械照搬旧命令。
 
-- 复用已有运行时和匹配版本的依赖/构建缓存，不另装 Rust 工具链。缺依赖按仓库约定和授权处理。
+- 复用已有运行时和匹配锁文件、工具链、架构与 profile 的缓存。复用 `CARGO_TARGET_DIR` 时记录实际路径，避免并发写入。缺依赖按仓库约定和授权处理。
+- `cargo --offline` 仍允许依赖的构建脚本自行联网。若锁文件包含 `sherpa-onnx-sys`，先检查已有 `target/sherpa-onnx-prebuilt/`，版本、平台、架构和链接方式都匹配时，可为测试和构建进程设置 `SHERPA_ONNX_ARCHIVE_DIR` 指向压缩包所在目录。
 - 16 GB Mac 默认 `CARGO_BUILD_JOBS=2`；可设置 `CARGO_PROFILE_RELEASE_INCREMENTAL=true`，不为此改 Cargo.toml。
-- 必须成功执行新鲜的 `cargo build --release --locked -p codex-plus-manager --bin codex-plus-plus`，核对二进制时间与架构，保留日志。禁止退用旧 binary/debug 产物冒充本次 release。
+- 必须成功执行 `cargo build --release --locked -p codex-plus-manager --bin codex-plus-plus`，核对实际输出路径、二进制时间、架构和哈希。测试和构建逐项检查退出码，通过 `tee` 保存日志时开启 `set -o pipefail`。缓存命中时核对 Cargo 的产物记录，禁止退用旧 binary/debug 产物。
 - 先在独立构建日志目录保存本次记录：用户确认清单、定制源 SHA、迁移提交列表、构建开始/结束时间、工作树 HEAD、binary SHA256、测试结果和构建日志路径。**打包脚本要求输出目录不存在，不要提前在该目录写日志。** 打包成功后再把构建记录复制进交付目录。脚本只验证镜像和 bundle，不能凭文件存在证明源码与二进制的构建关系。
-- 区分编译、测试、压缩的耗时，构建中每约一分钟给有意义的进展。失败说明阻塞，不承诺未经验证的 ETA。
+- 按阶段简报进展和阻塞，记录测试、编译和压缩耗时。
 
 ## 4. 打包、验证与文件链接
 
@@ -67,17 +78,17 @@ Node 按当前运行时选择支持的 TS 测试方式。执行 TypeScript 检�
 ```text
 python3 <skill-dir>/scripts/package_dmg.py \
   --repo <本次Release补丁工作树> \
-  --binary <本次工作树>/target/release/codex-plus-plus \
+  --binary <本次实际Cargo输出目录>/release/codex-plus-plus \
   --version <已确认Release版本号> \
   --upstream-tag <已确认标签> --upstream-sha <已确认SHA> \
   --customizations-branch codex/local-customizations --customizations-sha <已确认源SHA> \
-  --output-dir <本次工作树>/dist/local-release/<本次唯一名称>
+  --output-dir <常用仓库>/dist/local-release/<本次唯一名称>
 ```
 
-输出目录必须全新，拒绝覆盖旧交付。DMG 使用正常 bundle ID 与 Applications 链接，不带测试 `LSEnvironment`、个人配置、密钥或日志。脚本显式分配镜像容量，完成镜像校验、只读挂载、签名与包内程序哈希核验后卸载。失败保留实际状态，不声称成功。
+输出目录必须全新，拒绝覆盖旧交付。DMG 使用正常 bundle ID 与 Applications 链接，不带测试 `LSEnvironment`、个人配置、密钥或日志。脚本在本次专用 `.noindex` 临时目录组装，验证镜像、只读挂载、签名与包内程序哈希后卸载，成功或异常均清理本次暂存文件。卸载失败时报告挂载点，禁止强退进程或卸载其他卷。
 
-每次先核对所选上游版本的 Tauri 配置和打包脚本：若新增 sidecar、Resources、URL scheme、隐私声明或最低系统版本要求，先适配打包 helper 再用，不能只复制旧版 plist。遵循 AGENTS.md 的构建启动要求：验证时只启动固定测试 bundle，明确隔离身份，检查目标功能后退出并恢复测试环境，不接管用户日常进程。
+打包前核对所选版本的 Tauri 配置和打包脚本。若新增 sidecar、Resources、URL scheme、隐私声明或最低系统版本要求，先适配打包脚本。交付目录只保留 DMG、`manifest.json`、`SHA256SUMS` 和脱敏 `build-logs/`。核对清单中 `newIndexedApps`，`null` 表示 Spotlight 无法核对，若出现新增路径则查明来源，禁止自行删除。检查集成工作树、依赖链接和缓存占用，按需给出可恢复的清理建议。
 
-最终回复必须包含：已选 Release、已更新常用分支及提交、保留的定制清单、**可点击的绝对 DMG 文件链接及体积**、各项验证和使用入口。说明默认尚未安装、本地签名未公证、官方更新可能覆盖定制，及未验证的实机行为。用 `manifest.json`、`SHA256SUMS` 保存代码和交付身份。
+最终回复优先给 **可点击的绝对 DMG 文件链接及体积**，按用户要求控制篇幅。默认简述版本、分支提交、定制与验证范围、尚未安装、本地签名未公证和未测事项。完整记录留在清单和日志中。官方更新可能覆盖定制。
 
-不能只给 `.app`、目录或“构建成功”；不能声称根治全部卡顿或 Python 内存异常。此 skill 的创建/修改请求只维护技能本身，不自动触发线上查询和升级。
+不能只给 `.app`、目录或“构建成功”，不能声称根治全部卡顿或 Python 内存异常。

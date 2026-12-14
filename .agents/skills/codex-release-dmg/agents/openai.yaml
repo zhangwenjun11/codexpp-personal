@@ -1,4 +1,4 @@
 interface:
   display_name: "Codex++ 定制分支升级打包"
-  short_description: "确认线上 Release 后保留常用分支全部定制，合并测试并生成 DMG"
-  default_prompt: "使用 $codex-release-dmg 查询线上 Release，让我确认版本后把上游合入 codex/local-customizations，保留全部本地定制、测试并交付 DMG，全程不推送远程。"
+  short_description: "确认线上 Release 后保留全部定制，合并测试并交付 DMG，不启动或安装应用"
+  default_prompt: "使用 $codex-release-dmg 查询线上 Release，让我确认版本后把上游合入 codex/local-customizations，保留全部本地定制，测试并给我 DMG 链接。不推送、不启动、不安装。"

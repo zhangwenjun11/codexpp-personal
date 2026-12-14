@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""打包已构建的本地修订版；不编译、不删除、不安装、不启动应用。仅依赖 macOS 和标准库。"""
+"""打包已构建的本地修订版，只清理本次临时文件，不安装或启动应用。"""
 import argparse
 import datetime
 import hashlib
@@ -12,6 +12,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 
 
 def run(args):
@@ -28,6 +30,15 @@ def sha256(path):
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def indexed_apps():
+    try:
+        paths = run(["mdfind", "-0", 'kMDItemFSName == "Codex++.app"'])
+    except (OSError, RuntimeError) as error:
+        print("无法核对 Spotlight：" + str(error), file=sys.stderr)
+        return None
+    return {os.fsdecode(p) for p in paths.split(b"\0") if p and os.path.isdir(p)}
 
 
 def parse_args():
@@ -106,13 +117,43 @@ def main():
     plan = {"version": args.version, "upstreamTag": args.upstream_tag,
             "upstreamSha": upstream, "localHead": head, "architecture": arch,
             "customizationsBranch": args.customizations_branch, "customizationsSourceSha": custom_sha,
-            "binary": str(binary), "output": str(output), "signing": "ad-hoc"}
+            "binary": str(binary), "output": str(output), "signing": "ad-hoc",
+            "deliveryMode": "dmg-only"}
     if args.dry_run:
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return
 
-    output.mkdir(parents=True)
-    stage = output / "stage"
+    package(plan, binary, icon, output)
+    print(json.dumps(plan, ensure_ascii=False, indent=2))
+
+
+def package(plan, binary, icon, output):
+    name = f"CodexPlusPlus-{plan['version']}-local-customizations-macos-{plan['architecture']}.dmg"
+    dmg = output / name
+    before = indexed_apps()
+    try:
+        with tempfile.TemporaryDirectory(prefix="codex-dmg-", suffix=".noindex") as tmp:
+            work = Path(tmp)
+            signed_hash = build_image(work, binary, icon, plan["version"], plan["localHead"], work / name)
+            output.mkdir(parents=True, exist_ok=False)
+            shutil.move(work / name, dmg)
+    finally:
+        after = indexed_apps()
+        added = sorted(after - before) if before is not None and after is not None else None
+        if added:
+            print("Spotlight 新增同名应用，请核对来源，未自动清理：" + repr(added), file=sys.stderr)
+    digest = sha256(dmg)
+    (output / "SHA256SUMS").write_text(digest + "  " + name + "\n", encoding="utf-8")
+    plan.update({"createdAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                 "binarySha256": sha256(binary), "signedBinarySha256": signed_hash,
+                 "dmg": str(dmg), "dmgSha256": digest, "dmgBytes": dmg.stat().st_size,
+                 "newIndexedApps": added, "notarized": False, "imageAndBundleVerified": True,
+                 "installed": False, "verificationScope": "镜像完整性、签名和包内哈希，源码与 binary 身份由本次成功构建记录确认"})
+    (output / "manifest.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def build_image(work, binary, icon, version, head, dmg):
+    stage = work / "stage"
     app = stage / "Codex++.app"
     contents = app / "Contents"
     (contents / "MacOS").mkdir(parents=True)
@@ -120,7 +161,7 @@ def main():
     packaged = contents / "MacOS/CodexPlusPlus"
     shutil.copyfile(binary, packaged)
     packaged.chmod(0o755)
-    iconset = output / "iconset.iconset"
+    iconset = work / "iconset.iconset"
     iconset.mkdir()
     for size in [16, 32, 128, 256, 512]:
         for scale, suffix in [(1, ""), (2, "@2x")]:
@@ -130,7 +171,7 @@ def main():
     metadata = {"CFBundleName": "Codex++", "CFBundleDisplayName": "Codex++",
                 "CFBundleIdentifier": "com.bigpizzav3.codexplusplus",
                 "CFBundleExecutable": "CodexPlusPlus", "CFBundlePackageType": "APPL",
-                "CFBundleVersion": args.version, "CFBundleShortVersionString": args.version,
+                "CFBundleVersion": version, "CFBundleShortVersionString": version,
                 "CFBundleInfoDictionaryVersion": "6.0", "CFBundleIconFile": "codex-plus-plus.icns",
                 "LSMinimumSystemVersion": "12.0", "NSHighResolutionCapable": True,
                 "LSUIElement": False, "CodexPlusUnifiedApp": True,
@@ -143,7 +184,7 @@ def main():
     (contents / "PkgInfo").write_bytes(b"APPL????")
     (stage / "Applications").symlink_to("/Applications", target_is_directory=True)
     (stage / "安装说明.txt").write_text(
-        "Codex++ " + args.version + " 本地修订版\n\n"
+        "Codex++ " + version + " 本地修订版\n\n"
         "退出 Codex++ 管理器，将 Codex++.app 拖入 Applications 替换，然后从 Applications 打开。\n"
         "这是常用本地定制分支构建，具体功能和使用入口以本次交付清单为准。\n"
         "安装包不包含个人配置，安装本身不改变各功能开关。\n"
@@ -152,20 +193,21 @@ def main():
     run(["codesign", "--force", "--deep", "--sign", "-", app])
     run(["codesign", "--verify", "--deep", "--strict", app])
     run(["plutil", "-lint", contents / "Info.plist"])
-    name = "CodexPlusPlus-" + args.version + "-local-customizations-macos-" + arch + ".dmg"
-    dmg = output / name
+    signed_hash = sha256(packaged)
     stage_bytes = sum(p.stat().st_size for p in stage.rglob("*") if p.is_file() and not p.is_symlink())
     capacity_mb = max(512, math.ceil(stage_bytes / (1024 * 1024) * 1.5) + 128)
     run(["hdiutil", "create", "-size", str(capacity_mb) + "m", "-fs", "HFS+",
          "-volname", "Codex++ 本地修订版", "-srcfolder", stage, "-format", "UDZO", dmg])
     run(["hdiutil", "verify", dmg])
-    attached = plistlib.loads(run(["hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-plist", dmg]))
-    entity = next(e for e in attached["system-entities"] if "mount-point" in e)
-    mount = Path(entity["mount-point"])
+    # 挂载点独立于待清理的工作目录。卸载失败时也不遍历挂载卷。
+    mount = work.with_name(work.name + "-mount")
+    attached = False
     try:
+        run(["hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, dmg])
+        attached = True
         mounted_app = mount / "Codex++.app"
         run(["codesign", "--verify", "--deep", "--strict", mounted_app])
-        if sha256(mounted_app / "Contents/MacOS/CodexPlusPlus") != sha256(packaged):
+        if sha256(mounted_app / "Contents/MacOS/CodexPlusPlus") != signed_hash:
             raise RuntimeError("挂载后的程序哈希不匹配")
         with (mounted_app / "Contents/Info.plist").open("rb") as stream:
             if "LSEnvironment" in plistlib.load(stream):
@@ -174,21 +216,21 @@ def main():
         if any(p.name in forbidden for p in mounted_app.rglob("*")):
             raise RuntimeError("安装包包含不允许的个人配置文件")
     finally:
-        run(["hdiutil", "detach", entity["dev-entry"]])
-    digest = sha256(dmg)
-    (output / "SHA256SUMS").write_text(digest + "  " + name + "\n", encoding="utf-8")
-    plan.update({"createdAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                 "binarySha256": sha256(binary), "signedBinarySha256": sha256(packaged),
-                 "dmg": str(dmg), "dmgSha256": digest, "dmgBytes": dmg.stat().st_size,
-                 "notarized": False, "imageAndBundleVerified": True, "installed": False,
-                 "verificationScope": "镜像完整性、签名和包内哈希；源码与binary身份由本次成功构建记录确认"})
-    (output / "manifest.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(plan, ensure_ascii=False, indent=2))
+        if attached or mount.is_mount():
+            for attempt in range(3):
+                try:
+                    run(["hdiutil", "detach", mount])
+                    break
+                except RuntimeError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(1)
+    return signed_hash
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, RuntimeError, StopIteration) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         print("打包未完成：" + str(error), file=sys.stderr)
         sys.exit(1)
