@@ -35,7 +35,7 @@
 ## 命令执行
 
 - 不运行未知脚本、不擅自装依赖
-- 测试用 cargo test，不另起工具链
+- 测试用 cargo test，不另起工具链。本机定制回归和交付按 [磁盘预算流程](.agents/skills/codex-release-dmg/SKILL.md) 第 3 节预检并通过 `codexpp_build_stage` 串行执行，共用主工作树 `target`，默认 Release、单任务、关闭增量。需要调试语义时单独选择对应 profile。
 
 ## 编码规范
 
@@ -82,7 +82,7 @@
 - 沿用现有 `#[test]` + tempfile 风格（见 `crates/codex-plus-core/tests/all/relay_config.rs`）
 - core / data 的集成测试合并为一个测试程序 `tests/all/`（每个文件是 `main.rs` 里的一个 `mod`），
   新测试文件放进 `tests/all/` 并在 `main.rs` 登记，不要再在 `tests/` 下直接加文件（每个都会多链接一次整个 core）。
-  只跑某个文件：`cargo test -p codex-plus-core --test all relay_config::`
+  只跑某个文件用 `codexpp_build_stage cargo test --release --locked -p codex-plus-core --test all relay_config::`
 - 合并后各文件的用例在同一进程并行：改进程级状态（设置路径覆盖、诊断日志路径、环境变量）的用例
   必须先拿 `common::global_state_lock()`；需要独占进程的（改 `CODEX_PLUS_STATE_DIR`、常驻 helper 单例）
   才单独留在 `tests/` 下
@@ -100,7 +100,9 @@
 
 每次改动完成、测试通过后，必须构建并启动本地实例，供用户在应用里实测。
 
-推荐一条命令：`node scripts/relaunch-local.mjs`
+本机需要 GUI 实测时，从主工作树按预算流程完成前端和 Rust 构建，核实对应源码的产物后使用 `node scripts/relaunch-local.mjs --skip-build`。避免重复编译或触发脚本内置增量构建。不要从隔离工作树对共享二进制直接执行重启。
+
+原始开发命令为 `node scripts/relaunch-local.mjs`
 （它会 `npm run vite:build` → `cargo build --release -p codex-plus-manager` → 原地替换固定 bundle 的二进制
 → `codesign` → `open` → 清理旧构建；`--skip-build` / `--no-open` 可分别跳过构建和启动。）
 

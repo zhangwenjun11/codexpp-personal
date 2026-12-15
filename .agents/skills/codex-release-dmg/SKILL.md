@@ -47,27 +47,37 @@ GitHub API、Git 和 Cargo 分别检查连通性。查询设置超时，暂时�
 - 常用分支仍叫 `codex/local-customizations`，不要求用户改用每个版本的临时分支；不动原目录 main、不推送。
 - 选定 Release 已在源分支历史内时，只验证/重新打包，不重复合并；用户选了低于既有基线的版本时明确提示，不通过向前 merge 冒充降级。
 
-## 3. 验证与 release 构建
+## 3. 磁盘预算、回归与 Release 构建
 
-按完整定制清单与上游变更选择测试，逐项确认本地功能仍在，不只运行桥接测试。当前桥接定制需验证默认兼容、自动修复关闭、手动一次恢复不重启、启动降级/退出及并发；已有路径参考：
+在本次集成工作树根目录运行 [build_budget.py](scripts/build_budget.py)。先执行无参数预检，核对输出的 `target` 为主工作树的 `target`，并确认没有其他构建在用它。`BUDGET` 设为脚本绝对路径，`LOG` 指向本次独立日志目录下全新的 `disk.jsonl`。日志放在交付目录外。示例中的 `codexpp_build_stage` 是当前终端的临时函数，每条命令单独执行并检查返回值。跨终端调用时直接使用函数体中的命令和本次相同的日志路径。
 
-```text
-cargo test --locked -p codex-plus-core --lib bridge_
-cargo test --locked -p codex-plus-launcher --lib
-cargo test --locked -p codex-plus-core --lib -- sync_adds_removes_and_preserves_foreign_hooks_stably normalize_duplicate_toml_text_keeps_array_table_parent_headers
-cargo test --locked -p codex-plus-core --test all -- relay_config::apply_relay_files_preserves_live_desktop_personalization_settings relay_config::apply_relay_files_removes_stale_profile_hook_state_when_live_config_has_none
-python3 <skill-dir>/scripts/check_config.py
-node --test apps/codex-plus-manager/src/enhancement-settings.test.ts apps/codex-plus-manager/src/renderer-inject.test.ts
+```sh
+BUDGET="$PWD/.agents/skills/codex-release-dmg/scripts/build_budget.py"
+python3 -B "$BUDGET"
+codexpp_build_stage() {
+  python3 -B "$BUDGET" --log "${LOG:?请先设置本次日志路径}" -- "$@"
+}
+```
+
+- 仅在同一可信仓库内共享缓存，串行执行各阶段，沿用锁文件、架构和工具链。脚本为子进程设置 `CARGO_TARGET_DIR`、`CARGO_BUILD_JOBS=1`、`CARGO_INCREMENTAL=0` 和 `CARGO_PROFILE_RELEASE_INCREMENTAL=false`。不修改全局配置，不例行 `cargo clean`。若路径布局特殊，核实后用 `--target-dir` 明确指定。检查外部 `CARGO_BUILD_BUILD_DIR` 等覆盖项，避免另建缓存。
+- 每阶段开始检查工作目录、缓存和临时目录所在卷，最低可用空间小于 30 GB 时返回 75，先排查空间。运行中约每 5 秒采样，不强制中止。活跃 `target` 以 3～5 GB 为目标，超过 5 GB 时检查旧版本、重复 profile 和遗留工作树，不自动删除。清理遵守 AGENTS.md，废纸篓仍占空间。
+- `cargo --offline` 仍允许依赖的构建脚本自行联网。若包含 `sherpa-onnx-sys`，先核对共享 `target/sherpa-onnx-prebuilt/` 的版本、平台、架构和链接方式，匹配时为测试和构建进程设置 `SHERPA_ONNX_ARCHIVE_DIR` 指向压缩包目录。迁移后检查 `target/release/build/sherpa-onnx-sys-*/output` 中的 `rustc-link-search`。若仍指向旧工作树，确认新环境变量已生效并由 Cargo 重新运行相关构建脚本，核实新链接路径，不改 Cargo 指纹。
+- 按完整定制清单与上游变更选择测试。Release 交付默认以同一 profile 回归，按包、测试目标合并筛选，保留必要的调试断言或专用 profile 测试。依次覆盖桥接默认兼容、自动修复关闭、手动一次恢复不重启、启动降级/退出及并发，同时覆盖两处会话删除模式。
+
+```sh
+codexpp_build_stage cargo test --release --locked -p codex-plus-core --lib -- bridge_ sync_adds_removes_and_preserves_foreign_hooks_stably normalize_duplicate_toml_text_keeps_array_table_parent_headers
+codexpp_build_stage cargo test --release --locked -p codex-plus-launcher --lib
+codexpp_build_stage cargo test --release --locked -p codex-plus-core --test all -- relay_config::apply_relay_files_preserves_live_desktop_personalization_settings relay_config::apply_relay_files_removes_stale_profile_hook_state_when_live_config_has_none
+codexpp_build_stage python3 -B "$(dirname "$BUDGET")/check_config.py"
+codexpp_build_stage node --test apps/codex-plus-manager/src/{enhancement-settings,renderer-inject,session-delete-runtime,session-management}.test.ts
+codexpp_build_stage cargo test --release --locked -p codex-plus-manager --lib -- delete_local_session session_retention_batch_delete
 ```
 
 检查 Rust 过滤器实际命中，覆盖拓展重复同步、数组父表和供应商切换时的 hooks 状态。[配置检查](scripts/check_config.py) 在独立 HOME、CODEX_HOME 和工作目录用桌面 CLI 加载合成样例，确认 `[[hooks.Stop]]` 与 `[[hooks.Stop.hooks]]` 配对时通过，缺父数组时能识别错误。可用 `--cli` 选择目标桌面端自带的可执行文件。无对应 CLI 时记录未验证项，不读取或修补真实配置，不把样例通过当成实际聊天验证或根因结论。
 
-Node 按当前运行时选择支持的 TS 测试方式。执行 TypeScript 检查及 Vite 构建；分片变化先运行 `node scripts/assemble-renderer-inject.mjs`，再 `--check`。上游路径变化时先定位，不机械照搬旧命令。
+Node 按当前运行时选择支持的 TS 测试方式。通过 `codexpp_build_stage` 执行 TypeScript 检查及 Vite 构建，放在需要前端产物的管理器测试之前。分片变化先运行 `codexpp_build_stage node scripts/assemble-renderer-inject.mjs`，再 `--check`。上游路径变化时先定位，不机械照搬旧命令。
 
-- 复用已有运行时和匹配锁文件、工具链、架构与 profile 的缓存。复用 `CARGO_TARGET_DIR` 时记录实际路径，避免并发写入。缺依赖按仓库约定和授权处理。
-- `cargo --offline` 仍允许依赖的构建脚本自行联网。若锁文件包含 `sherpa-onnx-sys`，先检查已有 `target/sherpa-onnx-prebuilt/`，版本、平台、架构和链接方式都匹配时，可为测试和构建进程设置 `SHERPA_ONNX_ARCHIVE_DIR` 指向压缩包所在目录。
-- 16 GB Mac 默认 `CARGO_BUILD_JOBS=2`；可设置 `CARGO_PROFILE_RELEASE_INCREMENTAL=true`，不为此改 Cargo.toml。
-- 必须成功执行 `cargo build --release --locked -p codex-plus-manager --bin codex-plus-plus`，核对实际输出路径、二进制时间、架构和哈希。测试和构建逐项检查退出码，通过 `tee` 保存日志时开启 `set -o pipefail`。缓存命中时核对 Cargo 的产物记录，禁止退用旧 binary/debug 产物。
+- 必须成功执行 `codexpp_build_stage cargo build --release --locked -p codex-plus-manager --bin codex-plus-plus`，核对实际输出路径、二进制时间、架构和哈希。测试和构建逐项检查退出码，通过 `tee` 保存日志时开启 `set -o pipefail`。缓存命中时核对 Cargo 的产物记录，禁止退用旧 binary/debug 产物。
 - 先在独立构建日志目录保存本次记录：用户确认清单、定制源 SHA、迁移提交列表、构建开始/结束时间、工作树 HEAD、binary SHA256、测试结果和构建日志路径。**打包脚本要求输出目录不存在，不要提前在该目录写日志。** 打包成功后再把构建记录复制进交付目录。脚本只验证镜像和 bundle，不能凭文件存在证明源码与二进制的构建关系。
 - 按阶段简报进展和阻塞，记录测试、编译和压缩耗时。
 
@@ -76,7 +86,7 @@ Node 按当前运行时选择支持的 TS 测试方式。执行 TypeScript 检�
 用 [scripts/package_dmg.py](scripts/package_dmg.py) 仅打包及验包，不安装或启动应用。必须传入本次成功构建的 binary，以及已确认标签和 SHA。默认本地 ad-hoc 签名，不能描述成官方或 Apple 公证包。
 
 ```text
-python3 <skill-dir>/scripts/package_dmg.py \
+codexpp_build_stage python3 -B "$(dirname "$BUDGET")/package_dmg.py" \
   --repo <本次Release补丁工作树> \
   --binary <本次实际Cargo输出目录>/release/codex-plus-plus \
   --version <已确认Release版本号> \
@@ -86,6 +96,8 @@ python3 <skill-dir>/scripts/package_dmg.py \
 ```
 
 输出目录必须全新，拒绝覆盖旧交付。DMG 使用正常 bundle ID 与 Applications 链接，不带测试 `LSEnvironment`、个人配置、密钥或日志。脚本在本次专用 `.noindex` 临时目录组装，验证镜像、只读挂载、签名与包内程序哈希后卸载，成功或异常均清理本次暂存文件。卸载失败时报告挂载点，禁止强退进程或卸载其他卷。
+
+成功或失败均执行 `python3 -B "$BUDGET" --summary "$LOG"`。保留各次重试，报告 `cacheBefore`、`cacheAfter`、`minFreeSampled` 和所有串行阶段累计的 `deviceWriteBytes`（字节除以 10⁹ 为 GB）。超过 5 GB 写入时按阶段查原因。计数包括目标盘同期后台写入和交换，未覆盖阶段间隔、其他盘或 SSD 内部写放大。缺测时总量为 `null`，只报已测小计和覆盖阶段数，注明未包裹或中断的步骤。日志仅保留阶段名和计量信息，归档前脱敏本地路径。维护计量脚本时运行 `python3 -B <skill-dir>/scripts/test_build_budget.py`。
 
 打包前核对所选版本的 Tauri 配置和打包脚本。若新增 sidecar、Resources、URL scheme、隐私声明或最低系统版本要求，先适配打包脚本。交付目录只保留 DMG、`manifest.json`、`SHA256SUMS` 和脱敏 `build-logs/`。核对清单中 `newIndexedApps`，`null` 表示 Spotlight 无法核对，若出现新增路径则查明来源，禁止自行删除。检查集成工作树、依赖链接和缓存占用，按需给出可恢复的清理建议。
 
