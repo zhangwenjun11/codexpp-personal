@@ -10,7 +10,7 @@ description: 用户要求更新 CodexPlusPlus、合入上游并保留本地定�
 ## 边界与本地资产
 
 - 使用本 skill 所在仓库的根目录，先读 AGENTS.md 与 Git 状态，不写死用户名、工作树或工具路径。
-- 固定远端：`origin` 是个人公开 fork `https://github.com/zhangwenjun11/CodexPlusPlus.git`，`upstream` 是官方 `https://github.com/BigPizzaV3/CodexPlusPlus.git`。先核对 fetch URL，并确认 `upstream` 的 push URL 为 `DISABLED`。官方远端只读；默认不推送，用户明确要求时也只能推送 `origin` 的指定分支或标签，禁止向 `upstream` 写分支、PR、Release 或标签。
+- 固定远端：`origin` 是个人公开 fork `https://github.com/zhangwenjun11/codexpp-wenjun-personal.git`，`upstream` 是官方 `https://github.com/BigPizzaV3/CodexPlusPlus.git`。先核对 fetch URL，并确认 `upstream` 的 push URL 为 `DISABLED`。官方远端只读；默认不推送，用户明确要求时也只能推送 `origin` 的指定分支或标签，禁止向 `upstream` 写分支、PR、Release 或标签。
 - 常用分支为 **`codex/local-customizations`**，用户明确指定其他分支时服从该选择。所有后续功能、界面、配置机制等定制均在此分支本地提交；不只限于桥接修复，也不硬编码提交列表。
 - [定制分支维护说明](../../../docs/local-customizations.md) 保存定制清单及上游交付基线；以源分支实际提交历史和代码为准，清单不完整不能成为丢弃定制的理由。
 - `codex/local-bridge-repair` / `c7161f59` 仅为第一项定制的历史线索，不能作为未来升级的唯一源。
