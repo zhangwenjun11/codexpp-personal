@@ -145,6 +145,12 @@
 - 日常代理默认只做本地提交。用户明确要求推送时，目标只能是 `origin` 的指定分支或标签。
 - `origin/main` 是个人 fork 的 main，不能当作官方基线。合入上游时使用 `upstream/main` 或用户确认的官方 Release 标签。
 
+## 个人 fork 构建
+
+- 个人 macOS 安装包使用 `.github/workflows/personal-build.yml`，在 GitHub Actions 手动触发。它编译 Intel 与 Apple Silicon 后合并为 universal DMG，使用 ad-hoc 签名，不上传 Apple Secrets，不创建 Release，也不更新 `latest.json`。
+- 结果保存在该次 Actions 运行的 `codexpp-personal-macos-universal-dmg` Artifact 中，保留 14 天。下载安装时若出现 Gatekeeper 提示，按个人构建处理，不要描述成 Apple 公证包。
+- 未经用户明确要求，不要向 `origin` 推送 `v*` 标签触发官方 `release-assets.yml`。该入口需要 Developer ID 和 Apple 公证 Secrets，并会创建公开 Release。
+
 ## 提交与合入
 
 - 默认在常用定制分支提交。仅在用户明确要求时推送到 `origin`。

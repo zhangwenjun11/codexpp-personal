@@ -16,6 +16,17 @@
 
 `origin/main` 只代表个人 fork。合入官方更新时使用 `upstream/main`、用户确认的 Release 标签或明确 SHA。推送前核对两个 remote，任何分支、标签和 Release 都不能发往官方仓库。
 
+## 个人 fork 构建
+
+个人 macOS 包使用 GitHub Actions 的 `Personal macOS build` 工作流，手动触发，默认在常用定制分支上构建：
+
+- 同时编译 `x86_64-apple-darwin` 和 `aarch64-apple-darwin`。
+- 合并为一个 universal DMG，使用 ad-hoc 签名。
+- 不配置 Apple Secrets，不公证，不创建 Release，不更新 `latest.json`。
+- 在本次运行页面下载 `codexpp-personal-macos-universal-dmg` Artifact，保留 14 天。
+
+不要使用 `v*` 标签触发官方 `release-assets.yml`。那是正式公开发布入口，需要 Developer ID 和 Apple 公证凭据。
+
 ## 当前已包含定制
 
 | 定制 | 原始提交 | 行为与验证 |
