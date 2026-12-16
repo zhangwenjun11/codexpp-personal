@@ -20,12 +20,11 @@ concurrency:
 
 jobs:
   build:
-    name: Build ${{ matrix.target }}
+    # 单 Job 串行构建两个架构。矩阵 Job 曾在 GitHub 侧尚未执行步骤就被取消，
+    # 个人构建优先保证成功率，接受串行编译增加的等待时间。
+    name: Build universal DMG
     runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [x86_64-apple-darwin, aarch64-apple-darwin]
+    timeout-minutes: 120
     env:
       MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
@@ -40,12 +39,12 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: personal-macos-${{ matrix.target }}
+          shared-key: personal-macos-universal
 
       - name: Install frontend dependencies
         working-directory: apps/codex-plus-manager
@@ -58,51 +57,10 @@ jobs:
       - name: Prepare sherpa-onnx cache
         run: |
           node scripts/prepare-sherpa-cache.mjs
-          cargo clean --release --package sherpa-onnx-sys --target ${{ matrix.target }}
-
-      - name: Build application
-        run: cargo build --release --target ${{ matrix.target }}
-
-      - name: Upload binaries
-        uses: actions/upload-artifact@v4
-        with:
-          name: personal-macos-bin-${{ matrix.target }}
-          path: |
-            target/${{ matrix.target }}/release/codex-plus-plus
-            target/${{ matrix.target }}/release/codex-plus-legacy-shim
-          if-no-files-found: error
-          retention-days: 7
-
-  dmg:
-    name: Package universal DMG
-    needs: build
-    runs-on: macos-15
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "12.0"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download x86_64 binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: personal-macos-bin-x86_64-apple-darwin
-          path: target/x86_64-apple-darwin/release
-
-      - name: Download arm64 binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: personal-macos-bin-aarch64-apple-darwin
-          path: target/aarch64-apple-darwin/release
-
-      - name: Restore executable bits
-        run: |
-          chmod +x target/*-apple-darwin/release/codex-plus-plus
-          chmod +x target/*-apple-darwin/release/codex-plus-legacy-shim
+          cargo clean --release --package sherpa-onnx-sys --target x86_64-apple-darwin
+          cargo clean --release --package sherpa-onnx-sys --target aarch64-apple-darwin
 
       - name: Build universal ad-hoc signed DMG
-        env:
-          UNIVERSAL_SKIP_BUILD: "1"
         run: |
           set -euo pipefail
           version="${{ inputs.version }}"
