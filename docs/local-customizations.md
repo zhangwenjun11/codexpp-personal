@@ -11,7 +11,7 @@
 
 | 名称 | 地址 | 用途 | 推送 |
 |---|---|---|---|
-| `origin` | `https://github.com/zhangwenjun11/codexpp-wenjun-personal.git` | 个人公开 fork，保存定制分支和标签；description 明确标注非官方个人构建 | 唯一允许 |
+| `origin` | `https://github.com/zhangwenjun11/codexpp-personal.git` | 个人公开 fork，保存定制分支和标签；description 明确标注非官方个人构建 | 唯一允许 |
 | `upstream` | `https://github.com/BigPizzaV3/CodexPlusPlus.git` | 官方源码与 Release 基线 | 禁止，push URL 固定为 `DISABLED` |
 
 `origin/main` 只代表个人 fork。合入官方更新时使用 `upstream/main`、用户确认的 Release 标签或明确 SHA。推送前核对两个 remote，任何分支、标签和 Release 都不能发往官方仓库。

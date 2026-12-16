@@ -139,7 +139,7 @@
 
 ## Remote 与推送边界
 
-- `origin` 固定为个人公开 fork `https://github.com/zhangwenjun11/codexpp-wenjun-personal.git`，也是唯一允许推送的远端。仓库名称和 description 必须保持“个人构建、非官方”的标识。
+- `origin` 固定为个人公开 fork `https://github.com/zhangwenjun11/codexpp-personal.git`，也是唯一允许推送的远端。仓库名称和 description 必须保持“个人构建、非官方”的标识。
 - `upstream` 固定为官方 `https://github.com/BigPizzaV3/CodexPlusPlus.git`，只允许 fetch。其 push URL 已设为 `DISABLED`，不要恢复或绕过。
 - 本地默认 `remote.pushDefault=origin`、`push.default=current`。推送前仍要显式核对 `git remote -v`，禁止向官方仓库推送分支、标签或 Release。
 - 日常代理默认只做本地提交。用户明确要求推送时，目标只能是 `origin` 的指定分支或标签。
