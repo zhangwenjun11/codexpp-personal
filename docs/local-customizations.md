@@ -25,6 +25,8 @@
 - 不配置 Apple Secrets，不公证，不创建 Release，不更新 `latest.json`。
 - 在本次运行页面下载 `codexpp-personal-macos-universal-dmg` Artifact，保留 14 天。
 
+使用 [$codexpp-personal-build](../.agents/skills/codexpp-personal-build/SKILL.md) 做触发前校验、触发构建或查询进度。脚本只调用个人 workflow，不会运行官方 `release-assets.yml`。
+
 不要使用 `v*` 标签触发官方 `release-assets.yml`。那是正式公开发布入口，需要 Developer ID 和 Apple 公证凭据。
 
 ## 当前已包含定制
@@ -33,6 +35,7 @@
 |---|---|---|
 | 自动修复开关、管理器手动恢复连接 | `c7161f59` | 默认保持自动修复；可关闭；手动只尝试一次，不重启 Codex；含启动降级/退出/并发保护及测试 |
 | 通用 Release 升级和 DMG 交付 skill | 仓库 `.agents/skills/codex-release-dmg/` | 查询候选、确认版本、合入上游且保留全部定制、测试打包、更新常用分支、输出链接 |
+| 个人 macOS 构建 skill | `.agents/skills/codexpp-personal-build/` | 校验个人 fork、分支和远端 SHA，触发 `Personal macOS build`，查询 Actions 运行结果；不触碰官方 Release。 |
 | 本机 Rust 构建预算 | `codex-release-dmg/scripts/build_budget.py` | 同仓库工作树共享缓存，Release 回归、单任务、关闭增量，记录可用空间和整盘写入。用 `test_build_budget.py` 验证。 |
 | 会话删除模式 | `codexAppSessionDeleteNative` | Codex++ 设置 → 会话 → 会话删除 → 使用原生删除。侧栏、管理器 Codex 页签单删和批删、「全部」里的 Codex 会话共用。默认用 `thread/delete`，永久删除始终确认，失败不回退。关闭后保留备份和撤销，免确认只适用于侧栏。自动清理和远端行为不变。回归见 `session-delete-runtime.test.ts`、`session-management.test.ts` 与 `commands.rs`。 |
 

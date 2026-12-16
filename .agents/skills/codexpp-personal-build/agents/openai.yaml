@@ -1,0 +1,4 @@
+interface:
+  display_name: "Codex++ 个人构建"
+  short_description: "检查并触发个人 macOS 构建，跟踪免费的 GitHub Actions 结果"
+  default_prompt: "使用 $codexpp-personal-build 检查当前定制分支，触发个人 macOS 构建并告诉我运行结果。"
