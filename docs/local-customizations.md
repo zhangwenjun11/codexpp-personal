@@ -4,8 +4,17 @@
 
 - **`codex/local-customizations`** 是唯一常用开发/交付分支；后续所有已授权定制及对应测试都在此分支本地提交。
 - `codex/local-bridge-repair` 保留为最初桥接需求的历史快照，不再作为升级的默认源。
-- 不推送远程，不把上游 `main` 当作已发布版本。线上 Release 必须重新查询并经用户确认。
+- 默认不推送远程；用户明确授权时只能推送到个人 fork `origin`，禁止向官方 `upstream` 推送。上游 `main` 不等于已发布版本，线上 Release 必须重新查询并经用户确认。
 - 尚未提交的内容不会自动成为升级输入；先核对、归类并本地提交，不能用脏工作树作为交付基线。依赖、密钥、个人配置和产物不提交。
+
+## Remote 约定
+
+| 名称 | 地址 | 用途 | 推送 |
+|---|---|---|---|
+| `origin` | `https://github.com/zhangwenjun11/CodexPlusPlus.git` | 个人公开 fork，保存定制分支和标签 | 唯一允许 |
+| `upstream` | `https://github.com/BigPizzaV3/CodexPlusPlus.git` | 官方源码与 Release 基线 | 禁止，push URL 固定为 `DISABLED` |
+
+`origin/main` 只代表个人 fork。合入官方更新时使用 `upstream/main`、用户确认的 Release 标签或明确 SHA。推送前核对两个 remote，任何分支、标签和 Release 都不能发往官方仓库。
 
 ## 当前已包含定制
 

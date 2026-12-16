@@ -10,7 +10,7 @@ description: 用户要求更新 CodexPlusPlus、合入上游并保留本地定�
 ## 边界与本地资产
 
 - 使用本 skill 所在仓库的根目录，先读 AGENTS.md 与 Git 状态，不写死用户名、工作树或工具路径。
-- 默认上游为 `https://github.com/BigPizzaV3/CodexPlusPlus`，先核对 remote。只做必要的远端只读查询/下载及本地 Git 操作；禁止 push、远程分支/PR/Release/标签写入，不改 origin。
+- 固定远端：`origin` 是个人公开 fork `https://github.com/zhangwenjun11/CodexPlusPlus.git`，`upstream` 是官方 `https://github.com/BigPizzaV3/CodexPlusPlus.git`。先核对 fetch URL，并确认 `upstream` 的 push URL 为 `DISABLED`。官方远端只读；默认不推送，用户明确要求时也只能推送 `origin` 的指定分支或标签，禁止向 `upstream` 写分支、PR、Release 或标签。
 - 常用分支为 **`codex/local-customizations`**，用户明确指定其他分支时服从该选择。所有后续功能、界面、配置机制等定制均在此分支本地提交；不只限于桥接修复，也不硬编码提交列表。
 - [定制分支维护说明](../../../docs/local-customizations.md) 保存定制清单及上游交付基线；以源分支实际提交历史和代码为准，清单不完整不能成为丢弃定制的理由。
 - `codex/local-bridge-repair` / `c7161f59` 仅为第一项定制的历史线索，不能作为未来升级的唯一源。
@@ -25,7 +25,7 @@ description: 用户要求更新 CodexPlusPlus、合入上游并保留本地定�
 
 1. 查询 GitHub Releases API 的 `releases/latest` 与最近 `releases` 列表，或官方 Release 页面。取得最新正式版本及最近几个稳定候选；排除 draft，预发布另列且不默认推荐。比较发布时间，区分 Latest 标记与版本排序。网络失败时说明，不拿缓存冒充最新。
 2. 核对当前运行程序路径、Info.plist 版本、常用定制分支及源 SHA、上次 Release 基线和完整定制清单。展示本次将保留哪些定制；版本号相同时用本地标记区别官方版与修订版，不输出凭据。
-3. 复用当前 clone，用 `git fetch --no-tags <已核对remote> tag <候选tag>` 获取候选。不要盲目 `pull` 主分支、重新 clone 或下载 ZIP 代替 Git 历史。遇到同名标签变化先核对远端，禁止强制覆盖。此时不切换工作树、不合并、不编译。
+3. 复用当前 clone，用 `git fetch --no-tags upstream tag <候选tag>` 获取候选。不要盲目 `pull` 主分支、重新 clone 或下载 ZIP 代替 Git 历史。遇到同名标签变化先核对 `upstream`，禁止强制覆盖。此时不切换工作树、不合并、不编译。
 4. 给出简短候选表：当前安装/基线、最新稳定候选与最近稳定备选、发布时间和时区、影响桥接/启动/构建的变更，以及 Release 链接。
 5. **询问用户选择标签，并确认保留源分支全部定制、合并、测试、打包及成功后更新常用分支，然后停下等待。** 有异步询问工具时用它，否则在最终回复提问。无回复、只展示候选、含糊的“看一下”均不算确认。若同次请求已经明确选择标签并授权执行，核验它确为线上 Release 后可继续，不重复询问。
 
@@ -35,7 +35,7 @@ GitHub API、Git 和 Cargo 分别检查连通性。查询设置超时，暂时�
 
 ## 2. 保留全部定制，将已确认 Release 合入
 
-- 给已确认源 SHA 建不覆盖现有标签的本地快照。以 **源分支确认 SHA** 创建临时集成分支（如 `codex/integrate-vX.Y.Z-<唯一后缀>`）和隔离工作树，再将 **选定 Release SHA** merge 进来。不是从上游空树只挑几个已知功能，也不合并 `origin/main`。
+- 给已确认源 SHA 建不覆盖现有标签的本地快照。以 **源分支确认 SHA** 创建临时集成分支（如 `codex/integrate-vX.Y.Z-<唯一后缀>`）和隔离工作树，再将 **选定 Release SHA** merge 进来。不是从上游空树只挑几个已知功能，也不合并个人 fork 的 `origin/main`。
 - 合并前执行 `git merge-base <源SHA> <ReleaseSHA>`。无共同祖先先检查 `git rev-parse --is-shallow-repository`，补齐必要历史后重试。若确认上游重写，按维护记录定位旧基线和对应新基线，核对各自祖先关系、两基线差异、旧基线至定制源的改动及交集。仅在基线可信时以旧基线、定制源、目标 Release 显式三方合并，保留后两者为父提交，复核结果相对双方的差异。基线不明时暂停，不能直接 `--allow-unrelated-histories` 或套用历史 SHA。
 - 合并保留常用分支完整提交历史，包括后续定制、回归测试、skill 与维护文档。确认源 SHA 和 Release SHA 均为集成结果祖先。只处理选定 Release 引起的兼容冲突，不整理或删除用户未要求移除的定制。
 - 先看上游是否已有等效实现；合并时消除重复代码但保留用户行为。任何定制拟移除、被替代或行为改变时明确列出，不能以“上游更新了”为由静默丢弃。

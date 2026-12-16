@@ -137,9 +137,17 @@
   `[patch."https://github.com/BigPizzaV3/ClaudeMom"] claude-local = { path = "../ClaudeMom/crates/claude-local" }`，**不要提交**。
 - 补丁 Desktop（汉化副本，`claude_localization.rs` + `assets/claude-localization/`）仍在本仓库，Desktop 探测调 claude-local。
 
+## Remote 与推送边界
+
+- `origin` 固定为个人公开 fork `https://github.com/zhangwenjun11/CodexPlusPlus.git`，也是唯一允许推送的远端。
+- `upstream` 固定为官方 `https://github.com/BigPizzaV3/CodexPlusPlus.git`，只允许 fetch。其 push URL 已设为 `DISABLED`，不要恢复或绕过。
+- 本地默认 `remote.pushDefault=origin`、`push.default=current`。推送前仍要显式核对 `git remote -v`，禁止向官方仓库推送分支、标签或 Release。
+- 日常代理默认只做本地提交。用户明确要求推送时，目标只能是 `origin` 的指定分支或标签。
+- `origin/main` 是个人 fork 的 main，不能当作官方基线。合入上游时使用 `upstream/main` 或用户确认的官方 Release 标签。
+
 ## 提交与合入
 
-- 默认直接提交并合入 `main`。
+- 默认在常用定制分支提交。仅在用户明确要求时推送到 `origin`。
 - 仅在用户明确要求时创建 PR。
 - 提交信息、PR 描述里不加 `Co-Authored-By: Claude …` 等 AI 署名；本地 `.git/hooks/commit-msg` 也会自动删掉这一行。
 
