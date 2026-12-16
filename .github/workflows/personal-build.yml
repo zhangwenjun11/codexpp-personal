@@ -1,6 +1,6 @@
 name: Personal macOS build
 
-# 仅个人使用：手动构建 universal DMG，使用 ad-hoc 签名并上传 Actions artifact。
+# 仅个人使用：手动构建 Apple Silicon DMG，使用 ad-hoc 签名并上传 Actions artifact。
 # 不读取 Apple Secrets，不创建 Release，也不更新 latest.json。
 on:
   workflow_dispatch:
@@ -20,9 +20,7 @@ concurrency:
 
 jobs:
   build:
-    # 单 Job 串行构建两个架构。矩阵 Job 曾在 GitHub 侧尚未执行步骤就被取消，
-    # 个人构建优先保证成功率，接受串行编译增加的等待时间。
-    name: Build universal DMG
+    name: Build Apple Silicon DMG
     runs-on: macos-15
     timeout-minutes: 120
     env:
@@ -39,12 +37,12 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-apple-darwin,aarch64-apple-darwin
+          targets: aarch64-apple-darwin
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: personal-macos-universal
+          shared-key: personal-macos-arm64
 
       - name: Install frontend dependencies
         working-directory: apps/codex-plus-manager
@@ -57,10 +55,12 @@ jobs:
       - name: Prepare sherpa-onnx cache
         run: |
           node scripts/prepare-sherpa-cache.mjs
-          cargo clean --release --package sherpa-onnx-sys --target x86_64-apple-darwin
           cargo clean --release --package sherpa-onnx-sys --target aarch64-apple-darwin
 
-      - name: Build universal ad-hoc signed DMG
+      - name: Build Apple Silicon application
+        run: cargo build --release --target aarch64-apple-darwin
+
+      - name: Package Apple Silicon ad-hoc signed DMG
         run: |
           set -euo pipefail
           version="${{ inputs.version }}"
@@ -68,7 +68,8 @@ jobs:
             version="$(node -p 'require("./apps/codex-plus-manager/package.json").version')-personal.${GITHUB_RUN_NUMBER}"
           fi
           version="${version#v}"
-          bash scripts/installer/macos/build-universal.sh "$version"
+          BINARY_DIR="$PWD/target/aarch64-apple-darwin/release" \
+            bash scripts/installer/macos/package-dmg.sh "$version" arm64
 
       - name: Verify DMG
         run: |
@@ -84,7 +85,7 @@ jobs:
       - name: Upload personal DMG
         uses: actions/upload-artifact@v4
         with:
-          name: codexpp-personal-macos-universal-dmg
+          name: codexpp-personal-macos-arm64-dmg
           path: dist/personal/*
           if-no-files-found: error
           retention-days: 14

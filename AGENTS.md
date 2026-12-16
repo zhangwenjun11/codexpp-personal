@@ -147,9 +147,9 @@
 
 ## 个人 fork 构建
 
-- 个人 macOS 安装包使用 `.github/workflows/personal-build.yml`，在 GitHub Actions 手动触发。它编译 Intel 与 Apple Silicon 后合并为 universal DMG，使用 ad-hoc 签名，不上传 Apple Secrets，不创建 Release，也不更新 `latest.json`。
+- 个人 macOS 安装包使用 `.github/workflows/personal-build.yml`，在 GitHub Actions 手动触发。它只编译 Apple Silicon（`aarch64-apple-darwin`）并生成 arm64 DMG，使用 ad-hoc 签名，不上传 Apple Secrets，不创建 Release，也不更新 `latest.json`。
 - 触发、查询进度和运行前检查使用 `$codexpp-personal-build`。对应脚本为 `.agents/skills/codexpp-personal-build/scripts/personal_build.mjs`，只允许触发个人 `Personal macOS build`。
-- 结果保存在该次 Actions 运行的 `codexpp-personal-macos-universal-dmg` Artifact 中，保留 14 天。下载安装时若出现 Gatekeeper 提示，按个人构建处理，不要描述成 Apple 公证包。
+- 结果保存在该次 Actions 运行的 `codexpp-personal-macos-arm64-dmg` Artifact 中，保留 14 天。下载安装时若出现 Gatekeeper 提示，按个人构建处理，不要描述成 Apple 公证包。
 - 未经用户明确要求，不要向 `origin` 推送 `v*` 标签触发官方 `release-assets.yml`。该入口需要 Developer ID 和 Apple 公证 Secrets，并会创建公开 Release。
 
 ## 提交与合入

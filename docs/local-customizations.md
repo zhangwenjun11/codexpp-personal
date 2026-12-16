@@ -20,10 +20,10 @@
 
 个人 macOS 包使用 GitHub Actions 的 `Personal macOS build` 工作流，手动触发，默认在常用定制分支上构建：
 
-- 同时编译 `x86_64-apple-darwin` 和 `aarch64-apple-darwin`。
-- 合并为一个 universal DMG，使用 ad-hoc 签名。
+- 只编译 Apple Silicon 的 `aarch64-apple-darwin`。
+- 生成 arm64 DMG，使用 ad-hoc 签名。
 - 不配置 Apple Secrets，不公证，不创建 Release，不更新 `latest.json`。
-- 在本次运行页面下载 `codexpp-personal-macos-universal-dmg` Artifact，保留 14 天。
+- 在本次运行页面下载 `codexpp-personal-macos-arm64-dmg` Artifact，保留 14 天。
 
 使用 [$codexpp-personal-build](../.agents/skills/codexpp-personal-build/SKILL.md) 做触发前校验、触发构建或查询进度。脚本只调用个人 workflow，不会运行官方 `release-assets.yml`。
 
