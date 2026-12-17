@@ -43,7 +43,12 @@
 
 ## 上游与交付基线
 
-- 当前基线为 [v2.9.12](https://github.com/BigPizzaV3/CodexPlusPlus/releases/tag/v2.9.12)，提交 `75b4f1acba1c8ad571a1757a2bf5d2d7e2f752c8`。本地源 `2e1f568993ceb9419a5ac59d53b7a8a9badc33e9`，快照 `local/before-v2.9.12-2e1f5689`。
+- 当前基线为 [v2.9.13](https://github.com/BigPizzaV3/CodexPlusPlus/releases/tag/v2.9.13)，提交 `fbae25c0063137b4707da27446305824e3c8ba9b`。定制源 `654a803d07cbd09604f7b6a17dea6956225fba58`，本地快照 `local/before-v2.9.13-654a803d`。
+- 沿用上游宽侧栏第三方拓展入口和归档会话校验，保留定制的桥接恢复策略、会话删除模式和个人 macOS 构建工作流。
+
+### v2.9.12 历史记录
+
+- [v2.9.12](https://github.com/BigPizzaV3/CodexPlusPlus/releases/tag/v2.9.12) 提交 `75b4f1acba1c8ad571a1757a2bf5d2d7e2f752c8`。本地源 `2e1f568993ceb9419a5ac59d53b7a8a9badc33e9`，快照 `local/before-v2.9.12-2e1f5689`。
 - 上游历史重写后，旧基线 `7abbcf27` 对应新版历史的 `c9754b88`。两者差异与本地定制无交集。本次按旧基线做三方合并，保留两个父提交，此后可直接依据共同祖先合并。
 - 管理器「启动急救」页的桥接开关与手动恢复入口迁至 `ExtensionsPage.tsx`，类型和默认值分别在 `app-types.ts` 和 `app-shared.tsx`。沿用新版首次注入和会话停止逻辑。
 - 集成提交、构建与验包记录见本机 `dist/local-release/v2.9.12-2e1f5689/manifest.json` 和同目录构建日志。
